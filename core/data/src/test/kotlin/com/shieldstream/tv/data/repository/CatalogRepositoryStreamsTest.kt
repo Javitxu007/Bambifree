@@ -14,7 +14,6 @@ import com.shieldstream.tv.network.api.TorrentioApi
 import com.shieldstream.tv.strings.Texts
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
