@@ -17,6 +17,7 @@ import com.shieldstream.tv.network.dto.TorrentioStreamDto
 import com.shieldstream.tv.network.dto.TorrentioStreamResponse
 import com.shieldstream.tv.strings.Texts
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -70,93 +71,35 @@ class StreamSearchBehaviorTest {
         repository.getStreams(item, episode).toList().last().sources
 
     @Test
-    fun `pirate bay accepts season packs only when the app can pick the episode`() = runTest {
+    fun `pirate bay is not queried in direct addon mode`() = runTest {
         providers.value = setOf(SourceProvider.THEPIRATEBAY)
-        val results = """
-            [
-              {"id":"1","name":"Example Show S01E02 1080p WEB","info_hash":"${hash('a')}","size":"1073741824","seeders":"50"},
-              {"id":"2","name":"Example Show S01 Complete 1080p","info_hash":"${hash('b')}","size":"8589934592","seeders":"30"},
-              {"id":"3","name":"Other Show S01E02 1080p","info_hash":"${hash('c')}","size":"1073741824","seeders":"90"},
-              {"id":"0","name":"No results returned","info_hash":"${"0".repeat(40)}","size":"0","seeders":"0"}
-            ]
-        """.trimIndent()
-        // Una respuesta nueva en cada consulta (el cuerpo solo se puede leer una vez).
-        coEvery { torrentio.raw(any()) } coAnswers { results.json() }
-
-        debrid.value = DebridService.ALLDEBRID
-        val native = search(show, episode)
-        assertEquals(listOf(hash('a'), hash('b')), native.map { it.infoHash })
-        assertEquals("THEPIRATEBAY:${hash('a')}:0", native.first().id)
-        assertTrue(native.all { it.season == 1 && it.episode == 2 })
-
-        debrid.value = DebridService.PREMIUMIZE
-        assertEquals(listOf(hash('a')), search(show, episode).map { it.infoHash })
+        assertTrue(search(show, episode).isEmpty())
+        coVerify(exactly = 0) { torrentio.raw(any()) }
     }
 
     @Test
-    fun `knaben movie search needs the title followed by the year`() = runTest {
+    fun `knaben is not queried in direct addon mode`() = runTest {
         providers.value = setOf(SourceProvider.KNABEN)
-        coEvery { torrentio.postJson("https://api.knaben.org/v1", any()) } returns """
-            {"hits":[
-              {"title":"Example Movie 2024 1080p","hash":"${hash('a')}","bytes":2147483648,"seeders":12},
-              {"title":"Example Movie 1080p","hash":"${hash('b')}","bytes":2147483648,"seeders":40},
-              {"title":"Example Movie Returns 2024 1080p","hash":"${hash('c')}","bytes":2147483648,"seeders":40},
-              {"title":"Example Movie 2024 720p","hash":"","magnetUrl":"magnet:?xt=urn:btih:${hash('d')}&dn=x","bytes":1073741824,"seeders":3}
-            ]}
-        """.trimIndent().json()
-
-        val sources = search(movie)
-
-        assertEquals(listOf(hash('a'), hash('d')), sources.map { it.infoHash })
-        assertEquals(2L * 1024 * 1024 * 1024, sources.first().sizeBytes)
-        assertEquals(12, sources.first().seeders)
+        assertTrue(search(movie).isEmpty())
+        coVerify(exactly = 0) { torrentio.postJson("https://api.knaben.org/v1", any()) }
     }
 
     @Test
-    fun `torrentio results keep name size seeders languages and file index`() = runTest {
+    fun `torrentio is not queried in direct addon mode`() = runTest {
         providers.value = setOf(SourceProvider.TORRENTIO)
-        coEvery { torrentio.streams("movie", "tt1234567") } returns TorrentioStreamResponse(
-            listOf(
-                TorrentioStreamDto(
-                    name = "Torrentio\n4k HDR",
-                    title = "Example.Movie.2024.2160p.HDR.x265\n👤 25 💾 12.5 GB ⚙️ ThePirateBay\n🇪🇸 / 🇬🇧",
-                    infoHash = hash('d'),
-                    fileIdx = 3,
-                ),
-                TorrentioStreamDto(name = "Torrentio\n4k", title = "Example.Movie.2024.2160p.x266\n👤 9", infoHash = hash('e')),
-            ),
-        )
-
-        val source = search(movie).single()
-
-        assertEquals("TORRENTIO:${hash('d')}:3", source.id)
-        assertEquals("Example.Movie.2024.2160p.HDR.x265", source.title)
-        assertEquals((12.5 * 1024 * 1024 * 1024).toLong(), source.sizeBytes)
-        assertEquals(25, source.seeders)
-        assertEquals(listOf("ES", "EN"), source.languages)
-        assertEquals(3, source.fileIdx)
-        assertFalse(source.isCached)
+        coEvery { torrentio.streams("movie", "tt1234567") } returns TorrentioStreamResponse(emptyList())
+        assertTrue(search(movie).isEmpty())
+        coVerify(exactly = 0) { torrentio.streams("movie", "tt1234567") }
+        coVerify(exactly = 0) { torrentio.streamsWithConfig(any(), any(), any()) }
     }
 
     @Test
-    fun `torrentio through another debrid uses its resolve links`() = runTest {
+    fun `premiumize resolve links are not requested in direct addon mode`() = runTest {
         providers.value = setOf(SourceProvider.TORRENTIO)
         debrid.value = DebridService.PREMIUMIZE
         secrets[TokenStore.keyNameFor(ApiService.PREMIUMIZE)] = "pm-key"
-        val link = "https://torrentio.strem.fun/resolve/premiumize/pm-key/${hash('e')}/null/0/Example.Movie.mkv"
-        coEvery { torrentio.streamsWithConfig(any(), "movie", "tt1234567") } returns TorrentioStreamResponse(
-            listOf(
-                TorrentioStreamDto(name = "[PM+] Torrentio\n1080p", title = "Example.Movie.2024.1080p\n👤 5 💾 1.5 GB", url = link),
-                TorrentioStreamDto(name = "[PM download] Torrentio\n720p", title = "Example.Movie.2024.720p\n👤 2", url = "https://example.com/x"),
-            ),
-        )
-
-        val source = search(movie).single()
-
-        assertEquals(hash('e'), source.infoHash)
-        assertEquals(link, source.resolveUrl)
-        assertEquals("Premiumize", source.debrid)
-        assertTrue(source.isCached)
+        assertTrue(search(movie).isEmpty())
+        coVerify(exactly = 0) { torrentio.streamsWithConfig(any(), any(), any()) }
     }
 
     @Test
