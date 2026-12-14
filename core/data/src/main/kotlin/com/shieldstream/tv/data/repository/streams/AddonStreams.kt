@@ -76,9 +76,13 @@ internal class AddonStreams(
         return streams.mapNotNull { s ->
             val link = s.url?.takeIf { it.startsWith("http") } ?: return@mapNotNull s.toStreamSource(item)
             val hash = s.infoHash ?: "aio%08x".format(link.hashCode())
+            // Torrentio's /resolve/ endpoint is a Debrid resolver; any other HTTP(S) URL
+            // supplied by the addon is already a playable direct link and must bypass Debrid.
+            val isDebridResolve = link.contains("/resolve/")
             s.copy(infoHash = hash).toStreamSource(item)?.copy(
-                resolveUrl = link,
-                debrid = label,
+                directUrl = link.takeUnless { isDebridResolve },
+                resolveUrl = link.takeIf { isDebridResolve },
+                debrid = label.takeIf { isDebridResolve },
                 isCached = s.name.contains("⚡") || s.name.contains("+]"),
             )
         }
