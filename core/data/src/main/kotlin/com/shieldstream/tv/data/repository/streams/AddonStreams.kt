@@ -60,7 +60,7 @@ internal class AddonStreams(
             .put("debridStreamProxyPassword", "")
             .toString()
         val b64 = cometConfigPath(params)
-        return streams("${SourceProvider.COMET.baseUrl}/$b64", item, type, streamId, label = "Comet")
+        return streams("${SourceProvider.COMET.baseUrl}/$b64", item, type, streamId, label = "Comet", directLinks = false)
     }
 
     /** Resultados de un addon en [base]: los enlaces directos se reproducen tal cual; el resto, como torrents. */
@@ -70,6 +70,7 @@ internal class AddonStreams(
         type: String,
         streamId: String,
         label: String = texts.get(StringsR.string.data_the_stremio_addon),
+        directLinks: Boolean = true,
     ): List<StreamSource> {
         val streams = titles.withoutOtherShows(torrentio.streamsAt("$base/stream/$type/$streamId.json").streams, item)
         streams.firstOrNull { it.isDebridError() }?.let { error(debridErrorMessage(it.title, label, texts)) }
@@ -78,7 +79,7 @@ internal class AddonStreams(
             val hash = s.infoHash ?: "aio%08x".format(link.hashCode())
             // Torrentio's /resolve/ endpoint is a Debrid resolver; any other HTTP(S) URL
             // supplied by the addon is already a playable direct link and must bypass Debrid.
-            val isDebridResolve = link.contains("/resolve/")
+            val isDebridResolve = !directLinks || link.contains("/resolve/")
             s.copy(infoHash = hash).toStreamSource(item)?.copy(
                 directUrl = link.takeUnless { isDebridResolve },
                 resolveUrl = link.takeIf { isDebridResolve },
