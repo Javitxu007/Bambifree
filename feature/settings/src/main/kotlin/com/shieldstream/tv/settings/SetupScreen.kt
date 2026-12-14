@@ -228,7 +228,7 @@ private fun SetupHeader(step: SetupStep) {
             Text(localizedStringResource(SR.setup_step_counter, n), fontFamily = DisplayFont, fontSize = 22.sp, color = Muted)
             Spacer(Modifier.width(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                (1..4).forEach { i ->
+                (1..3).forEach { i ->
                     Box(
                         Modifier
                             .width(36.dp)
@@ -268,7 +268,6 @@ private fun ColumnScope.WelcomeStep(onStart: () -> Unit, onLater: () -> Unit, on
         Spacer(Modifier.height(24.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             WelcomeTile("1", localizedStringResource(SR.setup_catalog), localizedStringResource(SR.setup_catalog_artwork))
-            WelcomeTile("2", "Debrid", "Real-Debrid, TorBox…")
             WelcomeTile("3", localizedStringResource(SR.setup_extra_subtitles), localizedStringResource(SR.setup_optional_subdl))
             WelcomeTile("4", localizedStringResource(SR.setup_preferences), localizedStringResource(SR.setup_language_audio_subtitles))
         }
@@ -809,7 +808,6 @@ private fun ColumnScope.DoneStep(state: SetupUiState.Ready, onFinish: () -> Unit
             PreferenceSummaryRow(localizedStringResource(SR.setup_audio), audioLabel(state.audio))
             PreferenceSummaryRow(localizedStringResource(SR.setup_subtitles), subtitleLabel(state.subtitles))
             SummaryRow(localizedStringResource(SR.setup_catalog_tmdb), state.has(ApiService.TMDB), required = true)
-            SummaryRow("Debrid · ${state.debrid.title}", state.has(state.debrid.apiService), required = true)
             SummaryRow(localizedStringResource(SR.setup_extra_subtitles_subdl), state.has(ApiService.SUBDL), required = false)
         }
         Spacer(Modifier.height(26.dp))
