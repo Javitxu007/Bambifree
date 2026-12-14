@@ -160,35 +160,10 @@ class StreamSearchBehaviorTest {
     }
 
     @Test
-    fun `comet is configured with the active debrid and keeps direct links`() = runTest {
+    fun `comet is excluded because it requires a debrid service`() = runTest {
         providers.value = setOf(SourceProvider.COMET)
         debrid.value = DebridService.TORBOX
         secrets[TokenStore.keyNameFor(ApiService.TORBOX)] = "tb-key"
-        val url = slot<String>()
-        coEvery { torrentio.streamsAt(capture(url)) } returns TorrentioStreamResponse(
-            listOf(
-                TorrentioStreamDto(name = "[TB⚡] Comet 1080p", title = "Example.Movie.2024.1080p.WEB\n💾 2 GB", url = "https://comet.elfhosted.com/playback/a"),
-                TorrentioStreamDto(name = "[TB⬇️] Comet 720p", title = "Example.Movie.2024.720p.WEB\n💾 1 GB", url = "https://comet.elfhosted.com/playback/b"),
-            ),
-        )
-
-        val sources = search(movie)
-
-        assertTrue(url.captured.startsWith("https://comet.elfhosted.com/"))
-        assertTrue(url.captured.endsWith("/stream/movie/tt1234567.json"))
-        val config = String(
-            android.util.Base64.decode(url.captured.removePrefix("https://comet.elfhosted.com/").substringBefore("/stream/"), android.util.Base64.DEFAULT),
-        )
-        assertTrue(config, config.contains("\"service\":\"torbox\"") && config.contains("\"apiKey\":\"tb-key\""))
-        assertEquals(listOf("https://comet.elfhosted.com/playback/a", "https://comet.elfhosted.com/playback/b"), sources.map { it.resolveUrl })
-        assertEquals(listOf(true, false), sources.map { it.isCached })
-        assertTrue(sources.all { it.debrid == "Comet" })
-    }
-
-    @Test
-    fun `comet without a key for the active debrid gives no sources`() = runTest {
-        providers.value = setOf(SourceProvider.COMET)
-        debrid.value = DebridService.TORBOX
 
         assertTrue(search(movie).isEmpty())
     }
