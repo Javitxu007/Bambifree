@@ -5,7 +5,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/direct-addon-playback]
   pull_request:
   workflow_dispatch:
 
