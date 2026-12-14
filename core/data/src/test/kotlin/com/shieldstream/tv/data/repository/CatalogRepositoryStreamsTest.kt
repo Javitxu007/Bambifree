@@ -14,6 +14,7 @@ import com.shieldstream.tv.network.api.TorrentioApi
 import com.shieldstream.tv.strings.Texts
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
@@ -58,20 +59,14 @@ class CatalogRepositoryStreamsTest {
     )
 
     @Test
-    fun `AllDebrid scraper result survives a Torrentio failure`() = runTest {
-        coEvery { torrentio.streamsWithConfig(any(), "movie", "tt1234567") } throws IOException("Torrentio unavailable")
-        coEvery { torrentio.postJson("https://api.knaben.org/v1", any()) } returns """
-            {"hits":[{"title":"Example Movie 2024 1080p","hash":"0123456789abcdef0123456789abcdef01234567","bytes":1073741824,"seeders":12}]}
-        """.trimIndent().toResponseBody("application/json".toMediaType())
-
+    fun `torrent providers are not queried in direct addon mode`() = runTest {
         val states = repository.getStreams(item).toList()
         val result = states.last()
 
-        assertEquals(listOf("0123456789abcdef0123456789abcdef01234567"), result.sources.map { it.infoHash })
-        assertEquals("KNABEN:0123456789abcdef0123456789abcdef01234567:0", result.sources.single().id)
+        assertTrue(result.sources.isEmpty())
         assertTrue(result.pending.isEmpty())
-        coVerify(exactly = 1) { torrentio.streamsWithConfig(any(), "movie", "tt1234567") }
-        coVerify(exactly = 1) { torrentio.postJson("https://api.knaben.org/v1", any()) }
+        coVerify(exactly = 0) { torrentio.streamsWithConfig(any(), any(), any()) }
+        coVerify(exactly = 0) { torrentio.postJson("https://api.knaben.org/v1", any()) }
     }
 
     private val item = CatalogItem(
