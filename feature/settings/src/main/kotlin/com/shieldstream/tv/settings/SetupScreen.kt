@@ -268,8 +268,8 @@ private fun ColumnScope.WelcomeStep(onStart: () -> Unit, onLater: () -> Unit, on
         Spacer(Modifier.height(24.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             WelcomeTile("1", localizedStringResource(SR.setup_catalog), localizedStringResource(SR.setup_catalog_artwork))
-            WelcomeTile("3", localizedStringResource(SR.setup_extra_subtitles), localizedStringResource(SR.setup_optional_subdl))
-            WelcomeTile("4", localizedStringResource(SR.setup_preferences), localizedStringResource(SR.setup_language_audio_subtitles))
+            WelcomeTile("2", localizedStringResource(SR.setup_extra_subtitles), localizedStringResource(SR.setup_optional_subdl))
+            WelcomeTile("3", localizedStringResource(SR.setup_preferences), localizedStringResource(SR.setup_language_audio_subtitles))
         }
         Spacer(Modifier.height(28.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
