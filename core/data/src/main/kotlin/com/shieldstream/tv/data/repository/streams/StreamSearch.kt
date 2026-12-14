@@ -53,12 +53,11 @@ internal class StreamSearch(
         val enabled = settings.sourceProviders.first()
         // Los buscadores propios (castellano, The Pirate Bay, Knaben, Nyaa) dan torrents sueltos: se resuelven con el
         // servicio activo, sea cual sea (por su API o, si la app no la tiene, a través de Torrentio).
+        // Edición sin servicios Debrid: solo consultamos addons instalados por el usuario.
+        // Torrentio, Peerflix, Comet y los indexadores de magnets dependen de resolución Debrid
+        // o entregan torrents que no podemos reproducir directamente.
         val providers = SourceProvider.entries.filter {
-            // Comet necesita configurar un servicio Debrid y su API key en cada petición.
-            // En la edición sin Debrid no debe consultarse ni aparecer como fuente disponible.
-            it in enabled &&
-                it != SourceProvider.COMET &&
-                (it != SourceProvider.AIOSTREAMS || aioConfigured)
+            it == SourceProvider.AIOSTREAMS && it in enabled && aioConfigured
         }
         val imdbId = item.imdbId ?: resolveImdb(item) ?: error(texts.get(StringsR.string.data_imdb_id_missing, item.title))
         val (type, streamId) = if (item.type == MediaType.TV) {
