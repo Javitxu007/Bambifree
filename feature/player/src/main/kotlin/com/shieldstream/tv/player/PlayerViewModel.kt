@@ -623,6 +623,14 @@ class PlayerViewModel @Inject constructor(
         playbackVisible = false
         subtitleCoordinator.onPlaybackStopped()
         sleepTimerControl.reset()
+        // These polling jobs belong to the visible playback session. Do not leave them spinning
+        // while the player screen is stopped (for example when the Activity goes to background).
+        saverJob?.cancel()
+        saverJob = null
+        segmentsJob?.cancel()
+        segmentsJob = null
+        audioSwitchJob?.cancel()
+        audioSwitchJob = null
         playerGeneration++
         playerCreationJob?.cancel()
         playerCreationJob = null
