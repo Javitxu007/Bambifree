@@ -21,6 +21,31 @@ import org.junit.Test
 class ResolveStreamUseCaseTest {
 
     @Test
+    fun `torrent sources use local engine before any Debrid resolver`() = runTest {
+        val fixture = Fixture()
+        val local = FakeTorrentPlaybackRepository()
+        val useCase = ResolveStreamUseCase(
+            fixture.realDebrid,
+            fixture.allDebridTorrents,
+            fixture.torBox,
+            fixture.torrentio,
+            fixture.allDebrid,
+            fixture.selectedDebrid,
+            TestResolveTexts,
+            local,
+        )
+
+        val states = useCase(source(resolveUrl = "https://resolve.test", debrid = "TorBox")).toList()
+
+        assertEquals(ResolveState.Ready("http://127.0.0.1:11470/stream/hash/0"), states.last())
+        assertEquals(1, local.calls)
+        assertEquals(0, fixture.realDebrid.addMagnetCalls)
+        assertEquals(0, fixture.allDebridTorrents.addMagnetCalls)
+        assertEquals(0, fixture.torBox.addMagnetCalls)
+        assertTrue(fixture.torrentio.requests.isEmpty())
+    }
+
+    @Test
     fun `direct URL completes without contacting either resolver`() = runTest {
         val fixture = Fixture()
 
@@ -236,6 +261,15 @@ class ResolveStreamUseCaseTest {
         advanceUntilIdle()
 
         assertEquals(listOf("torrent"), fixture.realDebrid.deleted)
+    }
+
+    private class FakeTorrentPlaybackRepository : TorrentPlaybackRepository {
+        var calls = 0
+
+        override suspend fun streamUrl(source: StreamSource): String {
+            calls++
+            return "http://127.0.0.1:11470/stream/${source.infoHash}/${source.fileIdx ?: -1}"
+        }
     }
 
     private class Fixture {
