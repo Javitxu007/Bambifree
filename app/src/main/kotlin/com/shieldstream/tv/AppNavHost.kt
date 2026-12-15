@@ -273,6 +273,11 @@ fun AppNavHost(
             )
         }
         composable("player") {
+            // Keep background poster prefetch paused for the entire playback destination.
+            DisposableEffect(Unit) {
+                intro.setUiBusy(true)
+                onDispose { intro.setUiBusy(false) }
+            }
             PlayerScreen(
                 onBack = { navController.popBackStack() },
                 onSleepTimerFinished = {
