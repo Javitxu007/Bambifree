@@ -141,7 +141,7 @@ jobs:
           marker = """[target.'cfg(target_os = "android")'.dependencies]
           rustls-platform-verifier = "0.7.0"
           """
-          replacement = marker + 'openssl = { version = "0.10", features = ["vendored"] }\\n'
+          replacement = marker + 'openssl = { version = "0.10", features = ["vendored"] }' + chr(10)
           if marker not in content:
               raise SystemExit("Could not find Android dependency section in stream-server/server/Cargo.toml")
           if 'features = ["vendored"]' not in content:
