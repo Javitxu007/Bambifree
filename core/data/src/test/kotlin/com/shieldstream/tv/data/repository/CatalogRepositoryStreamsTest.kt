@@ -12,17 +12,12 @@ import com.shieldstream.tv.model.Profile
 import com.shieldstream.tv.network.api.TmdbApi
 import com.shieldstream.tv.network.api.TorrentioApi
 import com.shieldstream.tv.strings.Texts
-import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.ResponseBody.Companion.toResponseBody
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,14 +27,12 @@ import org.robolectric.RobolectricTestRunner
 class CatalogRepositoryStreamsTest {
     private val torrentio = mockk<TorrentioApi>()
     private val settings = mockk<SettingsRepository> {
-        every { sourceProviders } returns MutableStateFlow(setOf(SourceProvider.TORRENTIO, SourceProvider.KNABEN))
+        every { sourceProviders } returns MutableStateFlow(setOf(SourceProvider.KNABEN))
         every { debridService } returns MutableStateFlow(DebridService.ALLDEBRID)
         every { spanishFirst } returns MutableStateFlow(false)
     }
     private val store = mockk<TokenStore> {
-        every { getSecret(any()) } answers {
-            if (firstArg<String>() == TokenStore.keyNameFor(ApiService.ALLDEBRID)) "test-key" else null
-        }
+        every { getSecret(any()) } returns null
     }
     private val profiles = mockk<ProfileRepository> {
         every { active } returns MutableStateFlow(Profile(id = "test", name = "Test", avatar = 0))
@@ -58,7 +51,7 @@ class CatalogRepositoryStreamsTest {
     )
 
     @Test
-    fun `torrent providers are not queried in direct addon mode`() = runTest {
+    fun `disabled legacy torrent indexer is not queried in direct addon mode`() = runTest {
         val states = repository.getStreams(item).toList()
         val result = states.last()
 
