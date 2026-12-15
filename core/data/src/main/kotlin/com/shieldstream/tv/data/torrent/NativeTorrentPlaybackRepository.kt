@@ -3,6 +3,7 @@ package com.stremio.mobile.server
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import com.shieldstream.tv.domain.TorrentPlaybackRepository
 import com.shieldstream.tv.model.StreamSource
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -70,14 +71,24 @@ class JniStreamingServerController @Inject constructor(
         serverBaseUrl?.takeIf { isReachable(it) }?.let { return it }
 
         withContext(Dispatchers.IO) {
-            val configDir = context.getDir("stream-server", Context.MODE_PRIVATE).absolutePath
+            // Load lazily so a missing ABI/native library is reported as a playback error,
+            // rather than as an uncaught class-initialization failure.
+            ensureNativeLibraryLoaded()
+
+            val configDir = context.filesDir.resolve("stream-server").absolutePath
             val cacheDir = context.cacheDir.resolve("stream-server").absolutePath
-            val baseUrl = startServerNative(context.applicationContext, configDir, cacheDir, SERVER_PORT)
-                ?: error("No se pudo iniciar el motor torrent local.")
+            Log.i(TAG, "Starting torrent server; SDK=${Build.VERSION.SDK_INT}, ABIs=${Build.SUPPORTED_ABIS.joinToString()}")
+            val baseUrl = try {
+                startServerNative(context.applicationContext, configDir, cacheDir, SERVER_PORT)
+            } catch (error: LinkageError) {
+                throw IllegalStateException("La biblioteca torrent está cargada, pero falla la llamada JNI de inicio.", error)
+            } ?: error("El motor torrent nativo no ha devuelto una dirección de servidor.")
+            Log.i(TAG, "Native torrent server returned $baseUrl")
 
             check(isReachable(baseUrl)) {
-                "El motor torrent se inició, pero el servidor local no responde."
+                "El motor torrent se inició en $baseUrl, pero /heartbeat no responde."
             }
+            Log.i(TAG, "Embedded torrent server heartbeat OK")
             serverBaseUrl = baseUrl.trimEnd('/')
             serverBaseUrl!!
         }
@@ -97,15 +108,29 @@ class JniStreamingServerController @Inject constructor(
 
     private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
 
-    private companion object {
-        const val SERVER_PORT = 11470
-        val INFO_HASH = Regex("(?i)^[a-f0-9]{40}$")
-
-        init {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+    private fun ensureNativeLibraryLoaded() {
+        if (nativeLibraryLoaded) return
+        synchronized(NATIVE_LOCK) {
+            if (nativeLibraryLoaded) return
+            try {
                 System.loadLibrary("stream_server")
+                nativeLibraryLoaded = true
+                Log.i(TAG, "Loaded libstream_server.so")
+            } catch (error: UnsatisfiedLinkError) {
+                throw IllegalStateException(
+                    "No se puede cargar libstream_server.so para la arquitectura ${Build.SUPPORTED_ABIS.joinToString()}.",
+                    error,
+                )
             }
         }
+    }
+
+    private companion object {
+        const val SERVER_PORT = 11470
+        const val TAG = "BambiTorrent"
+        val INFO_HASH = Regex("(?i)^[a-f0-9]{40}$")
+        val NATIVE_LOCK = Any()
+        @Volatile var nativeLibraryLoaded = false
 
         @JvmStatic
         private external fun startServerNative(
