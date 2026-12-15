@@ -166,7 +166,7 @@ function renderWizard(){
   $('form').classList.toggle('hidden',setupFinished);
   if(!setup)return;
   const info=setupInfo();setText('step-title',info.title);setText('step-intro',info.intro);setText('step-counter',t.step.replace('{0}',setupStep));
-  const dots=$('step-dots');dots.replaceChildren();for(let i=1;i<=4;i++)dots.append(element('span','step-dot'+(i<=setupStep?' active':'')));
+  const dots=$('step-dots');dots.replaceChildren();for(let i=1;i<=3;i++)dots.append(element('span','step-dot'+(i<=setupStep?' active':'')));
   $('debrid-section').classList.add('hidden');
   $('keys-section').classList.add('hidden');$('providers-section').classList.add('hidden');$('preferences-section').classList.add('hidden');
   $('setup-fields').classList.toggle('hidden',setupStep!==3);$('back').classList.toggle('hidden',setupStep===1);
