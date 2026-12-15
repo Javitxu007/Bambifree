@@ -651,6 +651,9 @@ class PlayerViewModel @Inject constructor(
         if (_player.value != null || playerCreationJob?.isActive == true) return
         val url = resolvedUrl ?: return
         launchPlayer(url, resumePositionMs)
+        // Recreate the session-scoped polling jobs after returning from the background.
+        startProgressSaver()
+        startSegmentsWatcher()
     }
 
     fun onEarlyDisplayModeReady(player: ExoPlayer) {
