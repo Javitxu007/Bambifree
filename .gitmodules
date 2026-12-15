@@ -1,0 +1,3 @@
+[submodule "stream-server"]
+	path = stream-server
+	url = https://github.com/stremio-native/stream-server.git
