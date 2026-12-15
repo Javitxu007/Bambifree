@@ -39,7 +39,17 @@ jobs:
           if marker not in content:
               raise SystemExit("Could not find Android dependency section in stream-server/server/Cargo.toml")
           if 'features = ["vendored"]' not in content:
-              path.write_text(content.replace(marker, replacement, 1))
+              content = content.replace(marker, replacement, 1)
+
+          # enginefs enables libtorrent by default; explicitly disable that default
+          # so the server's selected "librqbit" feature is the only torrent backend.
+          server_dep = 'enginefs = { path = "../enginefs" }'
+          server_dep_fixed = 'enginefs = { path = "../enginefs", default-features = false }'
+          if server_dep in content:
+              content = content.replace(server_dep, server_dep_fixed, 1)
+          elif server_dep_fixed not in content:
+              raise SystemExit("Could not find enginefs dependency in stream-server/server/Cargo.toml")
+          path.write_text(content)
           PY
 
       - name: Set up Java 17
