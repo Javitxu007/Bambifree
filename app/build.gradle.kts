@@ -28,6 +28,7 @@ val traktRedirectUri: String = localProps.getProperty("traktRedirectUri")?.trim(
 android {
     namespace = "com.shieldstream.tv"
     compileSdk = 37
+    ndkVersion = "29.0.13846066"
 
     defaultConfig {
         applicationId = "com.shieldstream.tv"
@@ -131,4 +132,48 @@ dependencies {
     testImplementation(libs.mockk)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+}
+
+
+// The torrent engine is built from the pinned stream-server submodule.
+// librqbit is selected to avoid requiring the C++ libtorrent/vcpkg toolchain.
+data class StreamServerTarget(
+    val taskSuffix: String,
+    val abi: String,
+    val rustTarget: String,
+)
+
+val streamServerRoot = rootProject.file("stream-server")
+val streamServerTargets = listOf(
+    StreamServerTarget("Arm64", "arm64-v8a", "aarch64-linux-android"),
+    StreamServerTarget("Armv7", "armeabi-v7a", "armv7-linux-androideabi"),
+    StreamServerTarget("X86_64", "x86_64", "x86_64-linux-android"),
+    StreamServerTarget("X86", "x86", "i686-linux-android"),
+)
+
+streamServerTargets.forEach { target ->
+    tasks.register<Exec>("buildStreamServer${target.taskSuffix}") {
+        workingDir = streamServerRoot.resolve("server")
+        commandLine(
+            "cargo", "ndk",
+            "--target", target.rustTarget,
+            "--platform", "24",
+            "build", "--lib", "--release",
+            "--no-default-features", "--features", "librqbit",
+        )
+    }
+}
+
+tasks.register<Copy>("copyStreamServerJniLibs") {
+    dependsOn(streamServerTargets.map { "buildStreamServer${it.taskSuffix}" })
+    streamServerTargets.forEach { target ->
+        from(streamServerRoot.resolve("target/${target.rustTarget}/release/libstream_server.so")) {
+            into(target.abi)
+        }
+    }
+    into("src/main/jniLibs")
+}
+
+tasks.named("preBuild") {
+    dependsOn("copyStreamServerJniLibs")
 }
