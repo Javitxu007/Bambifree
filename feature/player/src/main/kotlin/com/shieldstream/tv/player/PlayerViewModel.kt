@@ -617,6 +617,9 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun onStop() {
+        // The screen can stop from both navigation disposal and Activity lifecycle.
+        // Make teardown idempotent so player release and progress saving happen once.
+        if (!playbackVisible && _player.value == null && playerCreationJob == null) return
         playbackVisible = false
         subtitleCoordinator.onPlaybackStopped()
         sleepTimerControl.reset()
