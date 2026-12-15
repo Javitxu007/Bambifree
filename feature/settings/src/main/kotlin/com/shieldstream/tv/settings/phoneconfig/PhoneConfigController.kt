@@ -2,7 +2,6 @@ package com.shieldstream.tv.settings.phoneconfig
 
 import com.shieldstream.tv.domain.ApiKeysRepository
 import com.shieldstream.tv.domain.ApiService
-import com.shieldstream.tv.domain.DebridService
 import com.shieldstream.tv.domain.KeyCheck
 import com.shieldstream.tv.domain.SettingsRepository
 import com.shieldstream.tv.domain.SourceProvider
@@ -132,7 +131,7 @@ class PhoneConfigController @Inject constructor(
                     else -> SetupAudioPreference.ORIGINAL
                 }.name,
                 subtitles = settings.subtitlePreference.first().name,
-                complete = setupComplete(keys, debrid),
+                complete = setupComplete(keys),
             )
         } else {
             null
@@ -144,9 +143,9 @@ class PhoneConfigController @Inject constructor(
         return PhoneConfigDto(
             language = (if (mode == PhoneConfigMode.SETUP) selectedSetupLanguage ?: settings.language else settings.language).name.lowercase(),
             debrid = debrid.name,
-            debridOptions = DebridService.entries.map { PhoneOptionDto(it.name, it.title) },
+            debridOptions = emptyList(),
             keys = ApiService.entries
-                .filter { mode == PhoneConfigMode.EDIT || it != ApiService.AIOSTREAMS }
+                .filter { !it.isDebrid && (mode == PhoneConfigMode.EDIT || it != ApiService.AIOSTREAMS) }
                 .map { service ->
                     val key = keys[service]
                     PhoneKeyDto(
@@ -156,7 +155,7 @@ class PhoneConfigController @Inject constructor(
                         helpUrl = service.url,
                         configured = !key.isNullOrBlank(),
                         last4 = key?.takeLast(4),
-                        required = service.required || (mode == PhoneConfigMode.SETUP && service == debrid.apiService),
+                        required = service.required,
                     )
                 },
             providerGroups = SourceProvider.entries
@@ -190,7 +189,7 @@ class PhoneConfigController @Inject constructor(
         request: PhoneConfigUpdateDto,
         mode: PhoneConfigMode = PhoneConfigMode.EDIT,
     ): PhoneConfigUpdateResult {
-        val debrid = request.debrid.toEnum<DebridService>()
+        val debrid = settings.debridService.first()
         val providers = request.providers.map { it.toEnum<SourceProvider>() }.toSet()
         require(providers.isNotEmpty()) { texts.get(StringsR.string.settings_phone_config_source_required) }
         require(request.keys.map { it.service }.distinct().size == request.keys.size) {
@@ -211,11 +210,12 @@ class PhoneConfigController @Inject constructor(
 
         val changes = request.keys.map { change ->
             val service = change.service.toEnum<ApiService>()
+            require(!service.isDebrid) { texts.get(StringsR.string.settings_phone_config_invalid_request) }
             Triple(service, change.value?.trim(), change.remove)
         }
         val errors = linkedMapOf<String, String>()
         for ((service, value, remove) in changes) {
-            val required = service.required || (mode == PhoneConfigMode.SETUP && service == debrid.apiService)
+            val required = service.required
             when {
                 remove && required -> errors[service.name] = texts.get(StringsR.string.settings_phone_config_required_key)
                 remove && value != null -> errors[service.name] = texts.get(StringsR.string.settings_phone_config_invalid_request)
@@ -299,7 +299,6 @@ class PhoneConfigController @Inject constructor(
         if (request.addons.any { !it.test }) {
             apiKeys.set(ApiService.AIOSTREAMS, StremioAddons.serialize(updatedAddons))
         }
-        settings.setDebridService(debrid)
         settings.setSourceProviders(providers)
         settings.setLightweightUi(request.lightweightUi)
         settings.setExperimentalSubtitleSync(request.experimentalSubtitleSync)
@@ -319,8 +318,8 @@ class PhoneConfigController @Inject constructor(
         return PhoneConfigUpdateResult.Success(snapshot(mode))
     }
 
-    private fun setupComplete(keys: Map<ApiService, String?>, debrid: DebridService): Boolean =
-        !keys[ApiService.TMDB].isNullOrBlank() && !keys[debrid.apiService].isNullOrBlank()
+    private fun setupComplete(keys: Map<ApiService, String?>): Boolean =
+        !keys[ApiService.TMDB].isNullOrBlank()
 
     private inline fun <reified T : Enum<T>> String.toEnum(): T =
         enumValues<T>().firstOrNull { it.name == this }
