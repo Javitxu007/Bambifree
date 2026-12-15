@@ -34,10 +34,19 @@ class ResolveStreamUseCase(
     private val allDebrid: AllDebridAuthRepository,
     private val selectedDebrid: Flow<DebridService>,
     private val texts: ResolveStreamTexts,
+    private val torrentPlayback: TorrentPlaybackRepository? = null,
 ) {
     operator fun invoke(source: StreamSource): Flow<ResolveState> = flow {
         source.directUrl?.let {
             emit(ResolveState.Ready(it))
+            return@flow
+        }
+
+        // Torrent sources are streamed by the on-device engine. This branch deliberately
+        // precedes addon/debrid URL resolution so magnets never trigger paid-service calls.
+        torrentPlayback?.let { engine ->
+            emit(ResolveState.Progress("Preparando motor torrent local"))
+            emit(ResolveState.Ready(engine.streamUrl(source)))
             return@flow
         }
 
