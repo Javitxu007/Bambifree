@@ -85,20 +85,22 @@ class StreamSearchBehaviorTest {
     }
 
     @Test
-    fun `torrentio is not queried in direct addon mode`() = runTest {
+    fun `torrentio is queried but only direct results are accepted`() = runTest {
         providers.value = setOf(SourceProvider.TORRENTIO)
-        coEvery { torrentio.streams("movie", "tt1234567") } returns TorrentioStreamResponse(emptyList())
+        coEvery { torrentio.streamsAt("https://torrentio.strem.fun/stream/movie/tt1234567.json") } returns TorrentioStreamResponse(emptyList())
         assertTrue(search(movie).isEmpty())
-        coVerify(exactly = 0) { torrentio.streams("movie", "tt1234567") }
+        coVerify(exactly = 1) { torrentio.streamsAt("https://torrentio.strem.fun/stream/movie/tt1234567.json") }
         coVerify(exactly = 0) { torrentio.streamsWithConfig(any(), any(), any()) }
     }
 
     @Test
-    fun `premiumize resolve links are not requested in direct addon mode`() = runTest {
+    fun `torrentio direct search does not request premiumize resolution`() = runTest {
         providers.value = setOf(SourceProvider.TORRENTIO)
         debrid.value = DebridService.PREMIUMIZE
         secrets[TokenStore.keyNameFor(ApiService.PREMIUMIZE)] = "pm-key"
+        coEvery { torrentio.streamsAt("https://torrentio.strem.fun/stream/movie/tt1234567.json") } returns TorrentioStreamResponse(emptyList())
         assertTrue(search(movie).isEmpty())
+        coVerify(exactly = 1) { torrentio.streamsAt("https://torrentio.strem.fun/stream/movie/tt1234567.json") }
         coVerify(exactly = 0) { torrentio.streamsWithConfig(any(), any(), any()) }
     }
 
