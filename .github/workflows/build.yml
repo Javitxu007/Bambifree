@@ -202,6 +202,8 @@ jobs:
             LIB="app/src/main/jniLibs/$abi/libstream_server.so"
             test -s "$LIB"
             unzip -Z1 "$APK" | grep -Fx "lib/$abi/libstream_server.so"
+            test -s "app/src/main/jniLibs/$abi/libc++_shared.so"
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/libc++_shared.so"
           done
 
       - name: Run Android lint
