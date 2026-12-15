@@ -73,7 +73,20 @@ jobs:
               engine = engine.replace(anchor, compat + anchor, 1)
               engine_path.write_text(engine)
 
-          server_path = Path("stream-server/server/src/lib.rs")
+          # Android app sandboxes do not provide librqbit's OS-specific DHT
+          # persistence directory reliably. Keep DHT peer discovery enabled but
+          # let it start without loading/saving the persistent routing-table file.
+          backend_path = Path("stream-server/enginefs/src/backend/librqbit.rs")
+          backend = backend_path.read_text()
+          session_marker = "        let session_opts = librqbit::SessionOptions {"
+          session_replacement = session_marker + chr(10) + "            disable_dht_persistence: true,"
+          if "disable_dht_persistence: true" not in backend:
+              if session_marker not in backend:
+                  raise SystemExit("Could not find librqbit SessionOptions initialization")
+              backend = backend.replace(session_marker, session_replacement, 1)
+              backend_path.write_text(backend)
+
+                    server_path = Path("stream-server/server/src/lib.rs")
           server = server_path.read_text()
           import_anchor = "use enginefs::EngineFS;"
           import_line = "use enginefs::backend::priorities::EngineCacheConfig;"
@@ -128,6 +141,14 @@ jobs:
               let engine = download_engine.clone();"""
           server = server[:a] + replacement + server[b:]
           server_path.write_text(server)
+
+          jni_path = Path("stream-server/server/src/jni.rs")
+          jni = jni_path.read_text()
+          old_error = 'let err_msg = format!("Failed to start server: {}", err);'
+          new_error = 'let err_msg = format!("Failed to start server: {:#}", err);'
+          if old_error in jni:
+              jni = jni.replace(old_error, new_error, 1)
+              jni_path.write_text(jni)
           PY
 
       # stream-server uses native-tls/OpenSSL. Android does not ship libssl,
