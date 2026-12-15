@@ -174,6 +174,25 @@ tasks.register<Copy>("copyStreamServerJniLibs") {
     into("src/main/jniLibs")
 }
 
+// The Rust server links against the Android NDK's shared C++ runtime.
+val androidNdkHome = providers.environmentVariable("ANDROID_NDK_HOME").orNull
+    ?: error("ANDROID_NDK_HOME must point to the installed Android NDK")
+val cppRuntimeTargets = listOf(
+    "arm64-v8a" to "aarch64-linux-android",
+    "armeabi-v7a" to "arm-linux-androideabi",
+    "x86_64" to "x86_64-linux-android",
+    "x86" to "i686-linux-android",
+)
+
+tasks.register<Copy>("copyAndroidCppSharedRuntime") {
+    cppRuntimeTargets.forEach { (abi, triple) ->
+        from("$androidNdkHome/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple/libc++_shared.so") {
+            into(abi)
+        }
+    }
+    into("src/main/jniLibs")
+}
+
 tasks.named("preBuild") {
-    dependsOn("copyStreamServerJniLibs")
+    dependsOn("copyStreamServerJniLibs", "copyAndroidCppSharedRuntime")
 }
