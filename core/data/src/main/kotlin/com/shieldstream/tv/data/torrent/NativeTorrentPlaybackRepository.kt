@@ -47,8 +47,9 @@ class JniStreamingServerController @Inject constructor(
                 .filter(String::isNotBlank)
                 .forEach { add("tr=${encode(it)}") }
 
-            if (source.fileIdx == null && !source.fileName.isNullOrBlank()) {
-                add("f=${encode(source.fileName)}")
+            val fileName = source.fileName
+            if (source.fileIdx == null && !fileName.isNullOrBlank()) {
+                add("f=${encode(fileName)}")
             }
         }.joinToString("&")
 
