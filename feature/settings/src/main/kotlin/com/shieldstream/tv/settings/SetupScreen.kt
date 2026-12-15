@@ -78,7 +78,6 @@ import com.google.zxing.common.BitMatrix
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.shieldstream.tv.domain.ApiService
-import com.shieldstream.tv.domain.DebridService
 import com.shieldstream.tv.ui.R
 import com.shieldstream.tv.ui.component.TvButton
 import com.shieldstream.tv.ui.component.onBackKey
@@ -143,20 +142,6 @@ fun SetupScreen(
                     onNext = viewModel::next,
                     onTyping = viewModel::clearError,
                 )
-                SetupStep.DEBRID -> KeyStep(
-                    state = s,
-                    service = s.debrid.apiService,
-                    title = localizedStringResource(SR.setup_debrid_service),
-                    intro = localizedStringResource(SR.setup_debrid_intro) +
-                        if (s.debrid.viaTorrentio) localizedStringResource(SR.setup_debrid_torrentio) else "",
-                    steps = debridSteps(s.debrid),
-                    required = true,
-                    onSubmit = { viewModel.submitKey(s.debrid.apiService, it) },
-                    onNext = viewModel::next,
-                    onTyping = viewModel::clearError,
-                    onAllDebridConnected = viewModel::completeAllDebridConnect,
-                    selector = { modifier -> DebridSelectorCard(active = s.debrid, onChange = viewModel::setDebrid, modifier = modifier) },
-                )
                 SetupStep.SUBDL -> KeyStep(
                     state = s,
                     service = ApiService.SUBDL,
@@ -179,40 +164,6 @@ fun SetupScreen(
             }
         }
     }
-}
-
-@Composable
-private fun debridSteps(debrid: DebridService): List<String> = when (debrid) {
-    DebridService.REAL_DEBRID -> listOf(
-        localizedStringResource(SR.setup_rd_step_account),
-        localizedStringResource(SR.setup_rd_step_token),
-        localizedStringResource(SR.setup_rd_step_copy),
-    )
-    DebridService.TORBOX -> listOf(
-        localizedStringResource(SR.setup_torbox_step_account),
-        localizedStringResource(SR.setup_torbox_step_settings),
-        localizedStringResource(SR.setup_copy_key),
-    )
-    DebridService.PREMIUMIZE -> listOf(
-        localizedStringResource(SR.setup_premiumize_step_account),
-        localizedStringResource(SR.setup_premiumize_step_settings),
-        localizedStringResource(SR.setup_copy_key),
-    )
-    DebridService.ALLDEBRID -> listOf(
-        localizedStringResource(SR.setup_alldebrid_step_account),
-        localizedStringResource(SR.setup_alldebrid_step_settings),
-        localizedStringResource(SR.setup_alldebrid_step_manual),
-    )
-    DebridService.DEBRID_LINK -> listOf(
-        localizedStringResource(SR.setup_debrid_link_step_account),
-        localizedStringResource(SR.setup_debrid_link_step_settings),
-        localizedStringResource(SR.setup_copy_key),
-    )
-    DebridService.OFFCLOUD -> listOf(
-        localizedStringResource(SR.setup_offcloud_step_account),
-        localizedStringResource(SR.setup_offcloud_step_settings),
-        localizedStringResource(SR.setup_copy_key),
-    )
 }
 
 // ------------------------------------------------------------------ cabecera
