@@ -1,7 +1,6 @@
 package com.stremio.mobile.server
 
 import android.content.Context
-import android.net.Uri
 import android.os.Build
 import android.util.Log
 import com.shieldstream.tv.domain.TorrentPlaybackRepository
@@ -9,6 +8,7 @@ import com.shieldstream.tv.model.StreamSource
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
 import java.net.URLEncoder
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -44,8 +44,7 @@ class JniStreamingServerController @Inject constructor(
         val baseUrl = ensureServer()
         val fileIndex = source.fileIdx ?: -1
         val query = buildList {
-            Uri.parse(source.magnet).getQueryParameters("tr")
-                .filter(String::isNotBlank)
+            extractTrackers(source.magnet)
                 .forEach { add("tr=${encode(it)}") }
 
             val fileName = source.fileName
@@ -105,6 +104,27 @@ class JniStreamingServerController @Inject constructor(
             connection.disconnect()
         }
     }.getOrDefault(false)
+
+    /**
+     * A magnet: URI is opaque on Android, so Uri.getQueryParameters() throws
+     * "This isn't a hierarchical URI". Read its query component without Android Uri.
+     */
+    private fun extractTrackers(magnet: String): List<String> {
+        val query = magnet.substringAfter('?', missingDelimiterValue = "")
+            .substringBefore('#')
+        if (query.isBlank()) return emptyList()
+
+        return query.split('&').mapNotNull { parameter ->
+            val key = parameter.substringBefore('=')
+            if (URLDecoder.decode(key, Charsets.UTF_8.name()) != "tr") {
+                null
+            } else {
+                parameter.substringAfter('=', missingDelimiterValue = "")
+                    .takeIf(String::isNotBlank)
+                    ?.let { URLDecoder.decode(it, Charsets.UTF_8.name()) }
+            }
+        }
+    }
 
     private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
 
