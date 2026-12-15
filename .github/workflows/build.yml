@@ -86,7 +86,7 @@ jobs:
               backend = backend.replace(session_marker, session_replacement, 1)
               backend_path.write_text(backend)
 
-                    server_path = Path("stream-server/server/src/lib.rs")
+          server_path = Path("stream-server/server/src/lib.rs")
           server = server_path.read_text()
           import_anchor = "use enginefs::EngineFS;"
           import_line = "use enginefs::backend::priorities::EngineCacheConfig;"
