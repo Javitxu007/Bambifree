@@ -24,7 +24,6 @@ import javax.inject.Inject
 enum class SetupStep(val number: Int?) {
     WELCOME(null),
     TMDB(1),
-    DEBRID(null),
     SUBDL(2),
     PLAYBACK(3),
     DONE(null),
@@ -110,7 +109,7 @@ class SetupViewModel @Inject constructor(
     fun next() {
         step.value = when (step.value) {
             SetupStep.WELCOME -> SetupStep.TMDB
-            SetupStep.TMDB, SetupStep.DEBRID -> SetupStep.SUBDL
+            SetupStep.TMDB -> SetupStep.SUBDL
             SetupStep.SUBDL -> SetupStep.PLAYBACK
             SetupStep.PLAYBACK, SetupStep.DONE -> SetupStep.DONE
         }
@@ -124,7 +123,7 @@ class SetupViewModel @Inject constructor(
         step.value = when (current) {
             SetupStep.WELCOME -> SetupStep.WELCOME
             SetupStep.TMDB -> SetupStep.WELCOME
-            SetupStep.DEBRID, SetupStep.SUBDL -> SetupStep.TMDB
+            SetupStep.SUBDL -> SetupStep.TMDB
             SetupStep.PLAYBACK -> SetupStep.SUBDL
             SetupStep.DONE -> SetupStep.PLAYBACK
         }
