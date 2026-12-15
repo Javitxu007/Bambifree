@@ -255,13 +255,15 @@ class PhoneConfigControllerTest {
 
     @Test
     fun `phone configuration rejects debrid key updates`() = runTest {
-        val result = controller.update(
-            update(keys = listOf(PhoneKeyUpdateDto(ApiService.ALLDEBRID.name, remove = true))),
-            PhoneConfigMode.SETUP,
-        )
-
-        assertTrue(result is PhoneConfigUpdateResult.ValidationFailed)
-        coVerify(exactly = 0) { apiKeys.set(any(), any()) }
+        try {
+            controller.update(
+                update(keys = listOf(PhoneKeyUpdateDto(ApiService.ALLDEBRID.name, remove = true))),
+                PhoneConfigMode.SETUP,
+            )
+            fail("Expected an invalid request")
+        } catch (_: IllegalArgumentException) {
+            coVerify(exactly = 0) { apiKeys.set(any(), any()) }
+        }
     }
 
     @Test
