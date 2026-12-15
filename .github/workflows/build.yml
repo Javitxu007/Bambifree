@@ -26,6 +26,22 @@ jobs:
         with:
           submodules: recursive
 
+      # The pinned upstream enginefs revision misses this import in its librqbit-only build.
+      - name: Patch enginefs librqbit import
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("stream-server/enginefs/src/lib.rs")
+          content = path.read_text()
+          import_line = "use crate::backend::priorities::EngineCacheConfig;"
+          marker = "use crate::engine::Engine;"
+          if import_line not in content:
+              if marker not in content:
+                  raise SystemExit("Could not find enginefs import marker")
+              content = content.replace(marker, marker + "\\n" + import_line, 1)
+              path.write_text(content)
+          PY
+
       # stream-server uses native-tls/OpenSSL. Android does not ship libssl,
       # so enable openssl-sys' vendored build for Android cross-compilation.
       - name: Enable vendored OpenSSL for Android
