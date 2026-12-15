@@ -158,7 +158,12 @@ fun PlayerScreen(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            // Navigation can remove the player destination while the Activity remains STARTED.
+            // Release playback here as well; Activity ON_STOP alone does not cover that path.
+            viewModel.onStop()
+        }
     }
 
     val playback = rememberPlaybackState(player)
