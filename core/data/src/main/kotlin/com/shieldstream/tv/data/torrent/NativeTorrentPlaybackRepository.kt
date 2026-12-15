@@ -79,7 +79,7 @@ class JniStreamingServerController @Inject constructor(
             val cacheDir = context.cacheDir.resolve("stream-server").absolutePath
             Log.i(TAG, "Starting torrent server; SDK=${Build.VERSION.SDK_INT}, ABIs=${Build.SUPPORTED_ABIS.joinToString()}")
             val baseUrl = try {
-                startServerNative(context.applicationContext, configDir, cacheDir, SERVER_PORT)
+                startServerNative(context.applicationContext, configDir, cacheDir, 0)
             } catch (error: LinkageError) {
                 throw IllegalStateException("La biblioteca torrent está cargada, pero falla la llamada JNI de inicio.", error)
             } ?: error("El motor torrent nativo no ha devuelto una dirección de servidor.")
@@ -126,7 +126,6 @@ class JniStreamingServerController @Inject constructor(
     }
 
     private companion object {
-        // Let the OS choose an available loopback port. A fixed port can already be\n        // occupied by another embedded server instance or a stale listener. The JNI\n        // server returns its actual bound address, which is used for playback URLs.\n        const val SERVER_PORT = 0
         const val TAG = "BambiTorrent"
         val INFO_HASH = Regex("(?i)^[a-f0-9]{40}$")
         val NATIVE_LOCK = Any()
