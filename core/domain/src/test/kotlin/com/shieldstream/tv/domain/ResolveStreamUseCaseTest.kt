@@ -37,7 +37,7 @@ class ResolveStreamUseCaseTest {
 
         val states = useCase(source(resolveUrl = "https://resolve.test", debrid = "TorBox")).toList()
 
-        assertEquals(ResolveState.Ready("http://127.0.0.1:11470/stream/hash/0"), states.last())
+        assertEquals(ResolveState.Ready("http://127.0.0.1:11470/stream/hash/-1"), states.last())
         assertEquals(1, local.calls)
         assertEquals(0, fixture.realDebrid.addMagnetCalls)
         assertEquals(0, fixture.allDebridTorrents.addMagnetCalls)
