@@ -1,4 +1,4 @@
-package com.shieldstream.tv.data.torrent
+package com.stremio.mobile.server
 
 import android.content.Context
 import android.net.Uri
@@ -23,7 +23,7 @@ import kotlinx.coroutines.withContext
  * directly by the device; no Debrid credentials or remote resolving service are involved.
  */
 @Singleton
-class NativeTorrentPlaybackRepository @Inject constructor(
+class JniStreamingServerController @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : TorrentPlaybackRepository {
 
