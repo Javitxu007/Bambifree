@@ -14,6 +14,7 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -769,7 +770,16 @@ class PlayerViewModel @Inject constructor(
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    Log.w("PlayerVM", "Error de reproducción (${error.errorCodeName})", error)
+                    val httpError = findHttpResponseError(error)
+                    if (httpError != null) {
+                        Log.w(
+                            "PlayerVM",
+                            "HTTP playback response=${httpError.responseCode} message=${httpError.responseMessage} uri=${httpError.dataSpec.uri}",
+                            error,
+                        )
+                    } else {
+                        Log.w("PlayerVM", "Error de reproducción (${error.errorCodeName})", error)
+                    }
                     saveProgress()
                     val sourceError = error.errorCode in
                         PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
@@ -849,6 +859,15 @@ class PlayerViewModel @Inject constructor(
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setOverrideForType(TrackSelectionOverride(match.first.mediaTrackGroup, match.second))
             .build()
+    }
+
+    private fun findHttpResponseError(error: Throwable): HttpDataSource.InvalidResponseCodeException? {
+        var cause: Throwable? = error
+        while (cause != null) {
+            if (cause is HttpDataSource.InvalidResponseCodeException) return cause
+            cause = cause.cause
+        }
+        return null
     }
 
     private fun trace(stage: String, details: String = "") {
