@@ -77,7 +77,7 @@ internal class AddonStreams(
         return streams.mapNotNull { s ->
             // No magnets, hashes ni endpoints /resolve/: solo URLs HTTP directas del addon.
             val link = s.url?.takeIf {
-                directLinks && it.startsWith("http") && !it.contains("/resolve/", ignoreCase = true)
+                directLinks && (it.startsWith("https://") || it.startsWith("http://")) && !it.contains("/resolve/", ignoreCase = true)
             } ?: return@mapNotNull null
             val hash = s.infoHash ?: "aio%08x".format(link.hashCode())
             // Torrentio's /resolve/ endpoint is a Debrid resolver; any other HTTP(S) URL
