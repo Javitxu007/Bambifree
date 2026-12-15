@@ -75,19 +75,37 @@ internal class AddonStreams(
         val streams = titles.withoutOtherShows(torrentio.streamsAt("$base/stream/$type/$streamId.json").streams, item)
         streams.firstOrNull { it.isDebridError() }?.let { error(debridErrorMessage(it.title, label, texts)) }
         return streams.mapNotNull { s ->
-            // No magnets, hashes ni endpoints /resolve/: solo URLs HTTP directas del addon.
-            val link = s.url?.takeIf {
-                directLinks && (it.startsWith("https://") || it.startsWith("http://")) && !it.contains("/resolve/", ignoreCase = true)
-            } ?: return@mapNotNull null
-            val hash = s.infoHash ?: "aio%08x".format(link.hashCode())
-            // Torrentio's /resolve/ endpoint is a Debrid resolver; any other HTTP(S) URL
-            // supplied by the addon is already a playable direct link and must bypass Debrid.
-            s.copy(infoHash = hash).toStreamSource(item)?.copy(
-                directUrl = link,
-                resolveUrl = null,
-                debrid = null,
-                isCached = s.name.contains("⚡") || s.name.contains("+]"),
-            )
+            val url = s.url
+            // Never send Debrid resolver URLs to the local torrent engine or the player.
+            if (url?.contains("/resolve/", ignoreCase = true) == true) return@mapNotNull null
+
+            val directLink = url?.takeIf {
+                directLinks && (it.startsWith("https://") || it.startsWith("http://"))
+            }
+            if (directLink != null) {
+                val hash = s.infoHash ?: "aio%08x".format(directLink.hashCode())
+                return@mapNotNull s.copy(infoHash = hash).toStreamSource(item)?.copy(
+                    directUrl = directLink,
+                    resolveUrl = null,
+                    debrid = null,
+                    isCached = s.name.contains("⚡") || s.name.contains("+]"),
+                )
+            }
+
+            // Torrentio/Peerflix usually return infoHash + fileIdx, not an HTTP URL.
+            // Preserve those results so ResolveStreamUseCase can hand them to the
+            // on-device torrent engine instead of silently dropping every magnet.
+            val hash = s.infoHash
+            val isMagnet = url == null || url.startsWith("magnet:", ignoreCase = true)
+            if (directLinks && isMagnet && hash?.matches(Regex("(?i)^[a-f0-9]{40}$")) == true) {
+                return@mapNotNull s.toStreamSource(item)?.copy(
+                    directUrl = null,
+                    resolveUrl = null,
+                    debrid = null,
+                    isCached = s.name.contains("⚡") || s.name.contains("+]"),
+                )
+            }
+            null
         }
     }
 
