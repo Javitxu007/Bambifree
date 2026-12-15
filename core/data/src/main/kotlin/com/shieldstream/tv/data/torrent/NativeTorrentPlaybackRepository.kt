@@ -126,7 +126,7 @@ class JniStreamingServerController @Inject constructor(
     }
 
     private companion object {
-        const val SERVER_PORT = 11470
+        // Let the OS choose an available loopback port. A fixed port can already be\n        // occupied by another embedded server instance or a stale listener. The JNI\n        // server returns its actual bound address, which is used for playback URLs.\n        const val SERVER_PORT = 0
         const val TAG = "BambiTorrent"
         val INFO_HASH = Regex("(?i)^[a-f0-9]{40}$")
         val NATIVE_LOCK = Any()
