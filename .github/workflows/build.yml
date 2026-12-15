@@ -84,7 +84,55 @@ jobs:
               if session_marker not in backend:
                   raise SystemExit("Could not find librqbit SessionOptions initialization")
               backend = backend.replace(session_marker, session_replacement, 1)
-              backend_path.write_text(backend)
+
+          # The upstream librqbit adapter left torrent lookup/removal/listing as no-ops.
+          # EngineFS already schedules inactive-engine cleanup, so connect it to the
+          # actual librqbit session API instead of reporting successful cleanup falsely.
+          backend = backend.replace(
+              "use librqbit::{ManagedTorrent, Session};",
+              "use librqbit::{api::TorrentIdOrHash, ManagedTorrent, Session};",
+              1,
+          )
+          old_lifecycle = """    async fn get_torrent(&self, _info_hash: &str) -> Option<Self::Handle> {
+                  None
+              }
+
+              async fn remove_torrent(&self, _info_hash: &str) -> Result<()> {
+                  Ok(())
+              }
+
+              async fn list_torrents(&self) -> Vec<String> {
+                  Vec::new()
+              }"""
+          new_lifecycle = """    async fn get_torrent(&self, info_hash: &str) -> Option<Self::Handle> {
+                  let id = TorrentIdOrHash::try_from(info_hash).ok()?;
+                  let handle = self.session.get(id)?;
+                  let canonical_hash = handle.info_hash().as_string();
+                  Some(LibrqbitHandle {
+                      handle,
+                      info_hash: canonical_hash,
+                  })
+              }
+
+              async fn remove_torrent(&self, info_hash: &str) -> Result<()> {
+                  let id = TorrentIdOrHash::try_from(info_hash)
+                      .context("Invalid torrent info hash for librqbit removal")?;
+                  self.session
+                      .delete(id, false)
+                      .await
+                      .context("Failed to remove torrent from librqbit session")?;
+                  Ok(())
+              }
+
+              async fn list_torrents(&self) -> Vec<String> {
+                  self.session.with_torrents(|torrents| {
+                      torrents.map(|(_, handle)| handle.info_hash().as_string()).collect()
+                  })
+              }"""
+          if old_lifecycle not in backend:
+              raise SystemExit("Could not find librqbit torrent lifecycle methods")
+          backend = backend.replace(old_lifecycle, new_lifecycle, 1)
+          backend_path.write_text(backend)
 
           server_path = Path("stream-server/server/src/lib.rs")
           server = server_path.read_text()
