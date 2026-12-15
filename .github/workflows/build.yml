@@ -71,7 +71,16 @@ jobs:
               if anchor not in engine:
                   raise SystemExit("Could not find librqbit compatibility insertion point")
               engine = engine.replace(anchor, compat + anchor, 1)
-              engine_path.write_text(engine)
+
+          # Once there are no active readers or playback leases, discard inactive
+          # torrent sessions sooner while keeping the HTTP server itself warm.
+          old_timeout = "const INACTIVE_TORRENT_REMOVE_TIMEOUT: Duration = Duration::from_secs(300);"
+          new_timeout = "const INACTIVE_TORRENT_REMOVE_TIMEOUT: Duration = Duration::from_secs(90);"
+          if old_timeout in engine:
+              engine = engine.replace(old_timeout, new_timeout, 1)
+          elif new_timeout not in engine:
+              raise SystemExit("Could not find inactive torrent cleanup timeout")
+          engine_path.write_text(engine)
 
           # Android app sandboxes do not provide librqbit's OS-specific DHT
           # persistence directory reliably. Keep DHT peer discovery enabled but
