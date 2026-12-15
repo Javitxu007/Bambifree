@@ -118,7 +118,7 @@ class JniStreamingServerController @Inject constructor(
                 Log.i(TAG, "Loaded libstream_server.so")
             } catch (error: UnsatisfiedLinkError) {
                 throw IllegalStateException(
-                    "No se puede cargar libstream_server.so para la arquitectura ${Build.SUPPORTED_ABIS.joinToString()}.",
+                    "No se puede cargar libstream_server.so para la arquitectura ${Build.SUPPORTED_ABIS.joinToString()}. Causa del sistema: ${error.message ?: "sin detalle"}.",
                     error,
                 )
             }
