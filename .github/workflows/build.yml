@@ -35,11 +35,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Set up Android SDK and NDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK
-        run: sdkmanager "platforms;android-37" "ndk;29.0.13846066"
+      - name: Install Android SDK and NDK
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-37" "ndk;29.0.13846066"
 
       - name: Set up Rust for Android
         uses: dtolnay/rust-toolchain@stable
