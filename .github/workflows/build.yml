@@ -38,7 +38,7 @@ jobs:
           if import_line not in content:
               if marker not in content:
                   raise SystemExit("Could not find enginefs import marker")
-              content = content.replace(marker, marker + "\\n" + import_line, 1)
+              content = content.replace(marker, marker + chr(10) + import_line, 1)
               path.write_text(content)
           PY
 
