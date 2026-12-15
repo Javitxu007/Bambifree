@@ -26,6 +26,22 @@ jobs:
         with:
           submodules: recursive
 
+      # stream-server uses native-tls/OpenSSL. Android does not ship libssl,
+      # so enable openssl-sys' vendored build for Android cross-compilation.
+      - name: Enable vendored OpenSSL for Android
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("stream-server/server/Cargo.toml")
+          content = path.read_text()
+          marker = '[target.\'cfg(target_os = "android")\'.dependencies]\nrustls-platform-verifier = "0.7.0"'
+          replacement = marker + '\nopenssl = { version = "0.10", features = ["vendored"] }'
+          if marker not in content:
+              raise SystemExit("Could not find Android dependency section in stream-server/server/Cargo.toml")
+          if 'features = ["vendored"]' not in content:
+              path.write_text(content.replace(marker, replacement, 1))
+          PY
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
