@@ -195,7 +195,7 @@ function render(){
     fillSelect('setup-subtitles',[['OFF',t.subtitlesOff],['SPANISH',t.subtitlesSpanish],['ENGLISH',t.subtitlesEnglish]],config.setup.subtitles,value=>config.setup.subtitles=value);
     renderWizard();
   }else{
-    $('debrid-section').classList.remove('hidden');$('keys-section').classList.remove('hidden');$('providers-section').classList.remove('hidden');$('preferences-section').classList.remove('hidden');
+    $('debrid-section').classList.add('hidden');$('keys-section').classList.remove('hidden');$('providers-section').classList.remove('hidden');$('preferences-section').classList.remove('hidden');
     $('setup-fields').classList.add('hidden');$('setup-wizard').classList.add('hidden');$('completion').classList.add('hidden');$('back').classList.add('hidden');$('form').classList.remove('hidden');
   }
 }
