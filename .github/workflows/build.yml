@@ -193,6 +193,17 @@ jobs:
       - name: Build debug APK and run unit tests
         run: ./gradlew --no-daemon assembleDebug :core:model:test :core:domain:test testDebugUnitTest
 
+      # A successful Gradle build is not enough: ensure every native ABI is in the APK.
+      - name: Verify native torrent libraries are packaged
+        run: |
+          set -euxo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            LIB="app/src/main/jniLibs/$abi/libstream_server.so"
+            test -s "$LIB"
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/libstream_server.so"
+          done
+
       - name: Run Android lint
         run: ./gradlew --no-daemon lintDebug
 
