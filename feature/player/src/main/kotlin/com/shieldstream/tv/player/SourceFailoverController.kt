@@ -155,6 +155,14 @@ internal class SourceFailoverController(
         return SourceFailoverAction.SwitchSource(queueIndex + 1)
     }
 
+    /** A source that fails after starting playback must not trap the user on the same URL. */
+    fun onSourcePlaybackError(errorCodeName: String): SourceFailoverAction.SwitchSource? {
+        if (queueIndex + 1 >= queue.size) return null
+        lastQueueError = texts.get(StringsR.string.player_source_open_error, errorCodeName)
+        allNotCached = false
+        return SourceFailoverAction.SwitchSource(queueIndex + 1)
+    }
+
     fun onPlayerCreated() {
         spanishChecked = false
     }
