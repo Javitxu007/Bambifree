@@ -42,6 +42,94 @@ jobs:
               path.write_text(content)
           PY
 
+      # The upstream server initialization and route helpers assume libtorrent.
+      # Provide the librqbit constructor and the optional controls that backend does not expose.
+      - name: Adapt stream-server to librqbit backend
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          engine_path = Path("stream-server/enginefs/src/lib.rs")
+          engine = engine_path.read_text()
+          anchor = """#[cfg(feature = "libtorrent")]
+          impl BackendEngineFS<LibtorrentBackend> {"""
+          compat = """#[cfg(all(feature = "librqbit", not(feature = "libtorrent")))]
+          impl BackendEngineFS<LibrqbitBackend> {
+              pub async fn update_torrent_settings(
+                  &self,
+                  _profile: &crate::backend::TorrentSpeedProfile,
+                  _privacy: &crate::backend::TorrentPrivacyConfig,
+              ) {}
+
+              pub fn set_seeding_enabled(&self, _enabled: bool) {}
+
+              pub async fn focus_torrent(&self, _target_info_hash: &str) {}
+          }
+
+          """
+          if compat not in engine:
+              if anchor not in engine:
+                  raise SystemExit("Could not find librqbit compatibility insertion point")
+              engine = engine.replace(anchor, compat + anchor, 1)
+              engine_path.write_text(engine)
+
+          server_path = Path("stream-server/server/src/lib.rs")
+          server = server_path.read_text()
+          import_anchor = "use enginefs::EngineFS;"
+          import_line = "use enginefs::backend::priorities::EngineCacheConfig;"
+          if import_line not in server:
+              if import_anchor not in server:
+                  raise SystemExit("Could not find EngineFS import in server/src/lib.rs")
+              server = server.replace(import_anchor, import_anchor + chr(10) + import_line, 1)
+
+          start = "    let (download_engine, download_engine_disk_backed) = match EngineFS::new_disk_backed("
+          end = "    let engine = download_engine.clone();"
+          a = server.find(start)
+          b = server.find(end, a)
+          if a < 0 or b < 0:
+              raise SystemExit("Could not find server EngineFS initialization block")
+          b += len(end)
+          replacement = """    #[cfg(all(feature = "librqbit", not(feature = "libtorrent")))]
+              let (download_engine, download_engine_disk_backed) = {
+                  let engine_fs = EngineFS::new(
+                      cache_dir.clone(),
+                      EngineCacheConfig {
+                          size: settings.cache_size as u64,
+                          enabled: true,
+                      },
+                  )
+                  .await?;
+                  (Arc::new(engine_fs), false)
+              };
+
+              #[cfg(feature = "libtorrent")]
+              let (download_engine, download_engine_disk_backed) = match EngineFS::new_disk_backed(
+                  cache_dir.clone(),
+                  backend_config.clone(),
+                  Some(tracker_storage.clone()),
+              )
+              .await
+              {
+                  Ok(download_engine_fs) => (Arc::new(download_engine_fs), true),
+                  Err(err) => {
+                      tracing::warn!(
+                          error = %err,
+                          "Disk-backed download engine unavailable at startup; download=1 will use memory-only mode"
+                      );
+                      let engine_fs = EngineFS::new_with_storage(
+                          cache_dir.clone(),
+                          backend_config,
+                          Some(tracker_storage),
+                      )
+                      .await?;
+                      (Arc::new(engine_fs), false)
+                  }
+              };
+              let engine = download_engine.clone();"""
+          server = server[:a] + replacement + server[b:]
+          server_path.write_text(server)
+          PY
+
       # stream-server uses native-tls/OpenSSL. Android does not ship libssl,
       # so enable openssl-sys' vendored build for Android cross-compilation.
       - name: Enable vendored OpenSSL for Android
@@ -50,8 +138,8 @@ jobs:
           from pathlib import Path
           path = Path("stream-server/server/Cargo.toml")
           content = path.read_text()
-          marker = '[target.\'cfg(target_os = "android")\'.dependencies]\nrustls-platform-verifier = "0.7.0"'
-          replacement = marker + '\nopenssl = { version = "0.10", features = ["vendored"] }'
+          marker = '[target.\\'cfg(target_os = "android")\\'.dependencies]\\nrustls-platform-verifier = "0.7.0"'
+          replacement = marker + '\\nopenssl = { version = "0.10", features = ["vendored"] }'
           if marker not in content:
               raise SystemExit("Could not find Android dependency section in stream-server/server/Cargo.toml")
           if 'features = ["vendored"]' not in content:
