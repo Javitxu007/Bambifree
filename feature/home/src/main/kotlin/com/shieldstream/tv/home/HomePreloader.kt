@@ -167,6 +167,9 @@ class HomePreloader @Inject constructor(
         requests.distinctBy { it.data }.map { base ->
             async {
                 gate.withPermit {
+                    // Pause queued image work while the player is visible. This keeps catalog
+                    // preparation from competing with video/torrent I/O on low-memory TV devices.
+                    uiBusy.first { !it }
                     val request = if (memory) base else base.newBuilder().memoryCachePolicy(CachePolicy.DISABLED).build()
                     runCatching { imageLoader.execute(request) }
                 }
