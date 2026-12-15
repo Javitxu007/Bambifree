@@ -790,12 +790,33 @@ class PlayerViewModel @Inject constructor(
                             return
                         }
                     }
+
+                    // A 4xx response (except rate-limit/timeout) is normally a definitive bad or
+                    // expired media URL. Do not waste the user's time retrying the same request.
+                    val status = httpError?.responseCode
+                    val definitiveHttpFailure = status != null &&
+                        status in 400..499 && status !in setOf(408, 425, 429)
+                    if (definitiveHttpFailure) {
+                        val action = sourceFailover.onSourcePlaybackError("HTTP $status")
+                        if (action != null) {
+                            switchSource(player, action, savePosition = true)
+                            return
+                        }
+                    }
+
                     if (playbackRetries < 1) {
                         playbackRetries++
                         player.prepare()
                         player.playWhenReady = !spanishOnly || sourceFailover.spanishChecked
                     } else {
-                        sourceFailed(texts.get(StringsR.string.player_playback_stopped, error.errorCodeName))
+                        // The source may have worked initially and then stopped serving segments.
+                        // After one retry, continue with the next candidate from the saved position.
+                        val action = sourceFailover.onSourcePlaybackError(error.errorCodeName)
+                        if (action != null) {
+                            switchSource(player, action, savePosition = true)
+                        } else {
+                            sourceFailed(texts.get(StringsR.string.player_playback_stopped, error.errorCodeName))
+                        }
                     }
                 }
 
