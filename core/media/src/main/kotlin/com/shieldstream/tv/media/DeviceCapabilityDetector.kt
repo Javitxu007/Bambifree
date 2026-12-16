@@ -1,7 +1,10 @@
 package com.shieldstream.tv.media
 
+import android.app.ActivityManager
+import android.content.Context
 import android.media.MediaCodecList
 import android.os.Build
+import dagger.hilt.android.qualifiers.ApplicationContext
 import com.shieldstream.tv.model.DeviceCapabilities
 import com.shieldstream.tv.model.VideoCodec
 import javax.inject.Inject
@@ -9,12 +12,16 @@ import javax.inject.Singleton
 
 @Singleton
 class DeviceCapabilityDetector @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val displayCapabilities: DisplayCapabilityDetector,
 ) {
     private val staticCapabilities by lazy {
         DeviceCapabilities(
             model = Build.MODEL.ifBlank { "Android TV" },
-            heapLimitBytes = Runtime.getRuntime().maxMemory(),
+            // Use the normal per-app heap class, not Runtime.maxMemory(): the manifest's largeHeap flag
+            // can otherwise make a modest Android TV device look like it has ample playback memory.
+            heapLimitBytes = (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
+                .memoryClass.toLong() * 1024L * 1024L,
             hardwareVideoCodecs = hardwareVideoCodecs(),
             supportedHdr = emptySet(),
         )

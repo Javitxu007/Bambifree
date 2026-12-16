@@ -5,7 +5,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/direct-addon-playback]
   pull_request:
   workflow_dispatch:
 
@@ -23,6 +23,310 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # The pinned upstream enginefs revision misses this import in its librqbit-only build.
+      - name: Patch enginefs librqbit import
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("stream-server/enginefs/src/lib.rs")
+          content = path.read_text()
+          import_line = "use crate::backend::priorities::EngineCacheConfig;"
+          marker = "use crate::engine::Engine;"
+          if import_line not in content:
+              if marker not in content:
+                  raise SystemExit("Could not find enginefs import marker")
+              content = content.replace(marker, marker + chr(10) + import_line, 1)
+              path.write_text(content)
+          PY
+
+      # The upstream server initialization and route helpers assume libtorrent.
+      # Provide the librqbit constructor and the optional controls that backend does not expose.
+      - name: Adapt stream-server to librqbit backend
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          engine_path = Path("stream-server/enginefs/src/lib.rs")
+          engine = engine_path.read_text()
+          anchor = """#[cfg(feature = "libtorrent")]
+          impl BackendEngineFS<LibtorrentBackend> {"""
+          compat = """#[cfg(all(feature = "librqbit", not(feature = "libtorrent")))]
+          impl BackendEngineFS<LibrqbitBackend> {
+              pub async fn update_torrent_settings(
+                  &self,
+                  _profile: &crate::backend::TorrentSpeedProfile,
+                  _privacy: &crate::backend::TorrentPrivacyConfig,
+              ) {}
+
+              pub fn set_seeding_enabled(&self, _enabled: bool) {}
+
+              pub async fn focus_torrent(&self, _target_info_hash: &str) {}
+          }
+
+          """
+          if compat not in engine:
+              if anchor not in engine:
+                  raise SystemExit("Could not find librqbit compatibility insertion point")
+              engine = engine.replace(anchor, compat + anchor, 1)
+
+          # Once there are no active readers or playback leases, discard inactive
+          # torrent sessions sooner while keeping the HTTP server itself warm.
+          old_timeout = "const INACTIVE_TORRENT_REMOVE_TIMEOUT: Duration = Duration::from_secs(300);"
+          new_timeout = "const INACTIVE_TORRENT_REMOVE_TIMEOUT: Duration = Duration::from_secs(90);"
+          if old_timeout in engine:
+              engine = engine.replace(old_timeout, new_timeout, 1)
+          elif new_timeout not in engine:
+              raise SystemExit("Could not find inactive torrent cleanup timeout")
+          engine_path.write_text(engine)
+
+          # Android app sandboxes do not provide librqbit's OS-specific DHT
+          # persistence directory reliably. Keep DHT peer discovery enabled but
+          # let it start without loading/saving the persistent routing-table file.
+          backend_path = Path("stream-server/enginefs/src/backend/librqbit.rs")
+          backend = backend_path.read_text()
+          session_marker = "        let session_opts = librqbit::SessionOptions {"
+          session_replacement = session_marker + chr(10) + "            disable_dht_persistence: true,"
+          if "disable_dht_persistence: true" not in backend:
+              if session_marker not in backend:
+                  raise SystemExit("Could not find librqbit SessionOptions initialization")
+              backend = backend.replace(session_marker, session_replacement, 1)
+
+          # The upstream librqbit adapter left torrent lookup/removal/listing as no-ops.
+          # EngineFS already schedules inactive-engine cleanup, so connect it to the
+          # actual librqbit session API instead of reporting successful cleanup falsely.
+          backend = backend.replace(
+              "use librqbit::{ManagedTorrent, Session};",
+              "use librqbit::{api::TorrentIdOrHash, ManagedTorrent, Session};",
+              1,
+          )
+          old_lifecycle = """    async fn get_torrent(&self, _info_hash: &str) -> Option<Self::Handle> {
+                  None
+              }
+
+              async fn remove_torrent(&self, _info_hash: &str) -> Result<()> {
+                  Ok(())
+              }
+
+              async fn list_torrents(&self) -> Vec<String> {
+                  Vec::new()
+              }"""
+          new_lifecycle = """    async fn get_torrent(&self, info_hash: &str) -> Option<Self::Handle> {
+                  let id = TorrentIdOrHash::try_from(info_hash).ok()?;
+                  let handle = self.session.get(id)?;
+                  let canonical_hash = handle.info_hash().as_string();
+                  Some(LibrqbitHandle {
+                      handle,
+                      info_hash: canonical_hash,
+                  })
+              }
+
+              async fn remove_torrent(&self, info_hash: &str) -> Result<()> {
+                  let id = TorrentIdOrHash::try_from(info_hash)
+                      .context("Invalid torrent info hash for librqbit removal")?;
+                  self.session
+                      .delete(id, false)
+                      .await
+                      .context("Failed to remove torrent from librqbit session")?;
+                  Ok(())
+              }
+
+              async fn list_torrents(&self) -> Vec<String> {
+                  self.session.with_torrents(|torrents| {
+                      torrents.map(|(_, handle)| handle.info_hash().as_string()).collect()
+                  })
+              }"""
+          if old_lifecycle not in backend:
+              raise SystemExit("Could not find librqbit torrent lifecycle methods")
+          backend = backend.replace(old_lifecycle, new_lifecycle, 1)
+
+          # librqbit may still be initializing when the first HTTP range arrives.
+          # Its stream() API only opens readers in paused/live states; wait briefly
+          # for initialization and preserve the underlying state/error in diagnostics.
+          old_reader = """        let stream = self
+                      .handle
+                      .clone()
+                      .stream(file_idx)
+                      .context("Failed to stream from librqbit")?;
+                  Ok(Box::new(stream))"""
+          new_reader = """        tokio::time::timeout(Duration::from_secs(20), self.handle.wait_until_initialized())
+                      .await
+                      .context("Timed out waiting for librqbit torrent initialization")?
+                      .context("librqbit torrent failed to initialize before opening stream")?;
+
+                  let state_name = self.handle.with_state(|state| state.name());
+                  let stream = self
+                      .handle
+                      .clone()
+                      .stream(file_idx)
+                      .with_context(|| format!("Failed to open librqbit stream (torrent_state={})", state_name))?;
+                  Ok(Box::new(stream))"""
+          if old_reader not in backend:
+              if new_reader not in backend:
+                  raise SystemExit("Could not find librqbit file reader implementation")
+          else:
+              backend = backend.replace(old_reader, new_reader, 1)
+          backend_path.write_text(backend)
+
+          # The generic HTTP 500 currently hides the exact backend error because
+          # Engine::get_file_with_intent converts every reader error to Option::None.
+          # Preserve the fast path, but record the complete librqbit error chain.
+          enginefs_path = Path("stream-server/enginefs/src/engine.rs")
+          enginefs = enginefs_path.read_text()
+          old_index_check = """        if file_idx >= files.len() {
+                      return None;
+                  }"""
+          new_index_check = """        if file_idx >= files.len() {
+                      tracing::warn!(
+                          info_hash = %self.info_hash,
+                          file_idx,
+                          file_count = files.len(),
+                          "get_file_with_intent rejected file index outside torrent metadata"
+                      );
+                      return None;
+                  }"""
+          if old_index_check in enginefs:
+              enginefs = enginefs.replace(old_index_check, new_index_check, 1)
+          elif new_index_check not in enginefs:
+              raise SystemExit("Could not find Engine::get_file_with_intent file-index check")
+
+          old_reader_call = """        let reader = self
+                      .handle
+                      .get_file_reader(
+                          file_idx,
+                          start_offset,
+                          priority,
+                          bitrate.map(|b| b / 8),
+                          intent,
+                      )
+                      .await
+                      .ok()?;"""
+          new_reader_call = """        let reader = match self
+                      .handle
+                      .get_file_reader(
+                          file_idx,
+                          start_offset,
+                          priority,
+                          bitrate.map(|b| b / 8),
+                          intent,
+                      )
+                      .await
+                  {
+                      Ok(reader) => reader,
+                      Err(error) => {
+                          tracing::error!(
+                              info_hash = %self.info_hash,
+                              file_idx,
+                              start_offset,
+                              priority,
+                              intent = ?intent,
+                              error = %error,
+                              error_chain = %format!("{error:#}"),
+                              "get_file_with_intent could not open torrent reader"
+                          );
+                          return None;
+                      }
+                  };"""
+          if old_reader_call in enginefs:
+              enginefs = enginefs.replace(old_reader_call, new_reader_call, 1)
+          elif new_reader_call not in enginefs:
+              raise SystemExit("Could not find Engine::get_file_with_intent reader call")
+          enginefs_path.write_text(enginefs)
+
+          server_path = Path("stream-server/server/src/lib.rs")
+          server = server_path.read_text()
+          import_anchor = "use enginefs::EngineFS;"
+          import_line = "use enginefs::backend::priorities::EngineCacheConfig;"
+          if import_line not in server:
+              if import_anchor not in server:
+                  raise SystemExit("Could not find EngineFS import in server/src/lib.rs")
+              server = server.replace(import_anchor, import_anchor + chr(10) + import_line, 1)
+
+          start = "    let (download_engine, download_engine_disk_backed) = match EngineFS::new_disk_backed("
+          end = "    let engine = download_engine.clone();"
+          a = server.find(start)
+          b = server.find(end, a)
+          if a < 0 or b < 0:
+              raise SystemExit("Could not find server EngineFS initialization block")
+          b += len(end)
+          replacement = """    #[cfg(all(feature = "librqbit", not(feature = "libtorrent")))]
+              let (download_engine, download_engine_disk_backed) = {
+                  let engine_fs = EngineFS::new(
+                      cache_dir.clone(),
+                      EngineCacheConfig {
+                          size: settings.cache_size as u64,
+                          enabled: true,
+                      },
+                  )
+                  .await?;
+                  (Arc::new(engine_fs), false)
+              };
+
+              #[cfg(feature = "libtorrent")]
+              let (download_engine, download_engine_disk_backed) = match EngineFS::new_disk_backed(
+                  cache_dir.clone(),
+                  backend_config.clone(),
+                  Some(tracker_storage.clone()),
+              )
+              .await
+              {
+                  Ok(download_engine_fs) => (Arc::new(download_engine_fs), true),
+                  Err(err) => {
+                      tracing::warn!(
+                          error = %err,
+                          "Disk-backed download engine unavailable at startup; download=1 will use memory-only mode"
+                      );
+                      let engine_fs = EngineFS::new_with_storage(
+                          cache_dir.clone(),
+                          backend_config,
+                          Some(tracker_storage),
+                      )
+                      .await?;
+                      (Arc::new(engine_fs), false)
+                  }
+              };
+              let engine = download_engine.clone();"""
+          server = server[:a] + replacement + server[b:]
+          server_path.write_text(server)
+
+          jni_path = Path("stream-server/server/src/jni.rs")
+          jni = jni_path.read_text()
+          old_error = 'let err_msg = format!("Failed to start server: {}", err);'
+          new_error = 'let err_msg = format!("Failed to start server: {:#}", err);'
+          if old_error in jni:
+              jni = jni.replace(old_error, new_error, 1)
+              jni_path.write_text(jni)
+          PY
+
+      # stream-server uses native-tls/OpenSSL. Android does not ship libssl,
+      # so enable openssl-sys' vendored build for Android cross-compilation.
+      - name: Enable vendored OpenSSL for Android
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("stream-server/server/Cargo.toml")
+          content = path.read_text()
+          marker = """[target.'cfg(target_os = "android")'.dependencies]
+          rustls-platform-verifier = "0.7.0"
+          """
+          replacement = marker + 'openssl = { version = "0.10", features = ["vendored"] }' + chr(10)
+          if marker not in content:
+              raise SystemExit("Could not find Android dependency section in stream-server/server/Cargo.toml")
+          if 'features = ["vendored"]' not in content:
+              content = content.replace(marker, replacement, 1)
+
+          # enginefs enables libtorrent by default; explicitly disable that default
+          # so the server's selected "librqbit" feature is the only torrent backend.
+          server_dep = 'enginefs = { path = "../enginefs" }'
+          server_dep_fixed = 'enginefs = { path = "../enginefs", default-features = false }'
+          if server_dep in content:
+              content = content.replace(server_dep, server_dep_fixed, 1)
+          elif server_dep_fixed not in content:
+              raise SystemExit("Could not find enginefs dependency in stream-server/server/Cargo.toml")
+          path.write_text(content)
+          PY
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -33,12 +337,44 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK platform and NDK
+        run: sdkmanager "platforms;android-36" "ndk;29.0.13846066"
+
+      - name: Set up Rust for Android
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Configure Android NDK for Rust
+        run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.13846066" >> "$GITHUB_ENV"
+
       # On Windows, git may check out gradlew without the executable bit.
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
       - name: Build debug APK and run unit tests
         run: ./gradlew --no-daemon assembleDebug :core:model:test :core:domain:test testDebugUnitTest
+
+      # A successful Gradle build is not enough: ensure every native ABI is in the APK.
+      - name: Verify native torrent libraries are packaged
+        run: |
+          set -euxo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            LIB="app/src/main/jniLibs/$abi/libstream_server.so"
+            test -s "$LIB"
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/libstream_server.so"
+            test -s "app/src/main/jniLibs/$abi/libc++_shared.so"
+            unzip -Z1 "$APK" | grep -Fx "lib/$abi/libc++_shared.so"
+          done
 
       - name: Run Android lint
         run: ./gradlew --no-daemon lintDebug

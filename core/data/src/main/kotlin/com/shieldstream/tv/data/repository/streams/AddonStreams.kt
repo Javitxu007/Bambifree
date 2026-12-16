@@ -60,7 +60,7 @@ internal class AddonStreams(
             .put("debridStreamProxyPassword", "")
             .toString()
         val b64 = cometConfigPath(params)
-        return streams("${SourceProvider.COMET.baseUrl}/$b64", item, type, streamId, label = "Comet")
+        return streams("${SourceProvider.COMET.baseUrl}/$b64", item, type, streamId, label = "Comet", directLinks = false)
     }
 
     /** Resultados de un addon en [base]: los enlaces directos se reproducen tal cual; el resto, como torrents. */
@@ -70,17 +70,42 @@ internal class AddonStreams(
         type: String,
         streamId: String,
         label: String = texts.get(StringsR.string.data_the_stremio_addon),
+        directLinks: Boolean = true,
     ): List<StreamSource> {
         val streams = titles.withoutOtherShows(torrentio.streamsAt("$base/stream/$type/$streamId.json").streams, item)
         streams.firstOrNull { it.isDebridError() }?.let { error(debridErrorMessage(it.title, label, texts)) }
         return streams.mapNotNull { s ->
-            val link = s.url?.takeIf { it.startsWith("http") } ?: return@mapNotNull s.toStreamSource(item)
-            val hash = s.infoHash ?: "aio%08x".format(link.hashCode())
-            s.copy(infoHash = hash).toStreamSource(item)?.copy(
-                resolveUrl = link,
-                debrid = label,
-                isCached = s.name.contains("⚡") || s.name.contains("+]"),
-            )
+            val url = s.url
+            // Never send Debrid resolver URLs to the local torrent engine or the player.
+            if (url?.contains("/resolve/", ignoreCase = true) == true) return@mapNotNull null
+
+            val directLink = url?.takeIf {
+                directLinks && (it.startsWith("https://") || it.startsWith("http://"))
+            }
+            if (directLink != null) {
+                val hash = s.infoHash ?: "aio%08x".format(directLink.hashCode())
+                return@mapNotNull s.copy(infoHash = hash).toStreamSource(item)?.copy(
+                    directUrl = directLink,
+                    resolveUrl = null,
+                    debrid = null,
+                    isCached = s.name.contains("⚡") || s.name.contains("+]"),
+                )
+            }
+
+            // Torrentio/Peerflix usually return infoHash + fileIdx, not an HTTP URL.
+            // Preserve those results so ResolveStreamUseCase can hand them to the
+            // on-device torrent engine instead of silently dropping every magnet.
+            val hash = s.infoHash
+            val isMagnet = url == null || url.startsWith("magnet:", ignoreCase = true)
+            if (directLinks && isMagnet && hash?.matches(Regex("(?i)^[a-f0-9]{40}$")) == true) {
+                return@mapNotNull s.toStreamSource(item)?.copy(
+                    directUrl = null,
+                    resolveUrl = null,
+                    debrid = null,
+                    isCached = s.name.contains("⚡") || s.name.contains("+]"),
+                )
+            }
+            null
         }
     }
 

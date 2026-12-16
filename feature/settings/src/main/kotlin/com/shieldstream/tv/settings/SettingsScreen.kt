@@ -148,7 +148,6 @@ private fun SettingsList(
     onToggleAudioCodec: (AudioCodec) -> Unit,
 ) {
     val requesters = remember { ApiService.entries.associateWith { FocusRequester() } }
-    val debridRequester = remember { FocusRequester() }
     var lastEdited by rememberSaveable { mutableStateOf<ApiService?>(null) }
     var qualityExclusionsExpanded by rememberSaveable { mutableStateOf(false) }
     var videoExclusionsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -156,10 +155,9 @@ private fun SettingsList(
     LaunchedEffect(state.editor == null) {
         if (state.editor == null) {
             withFrameNanos { }
-            runCatching { (lastEdited?.let { requesters.getValue(it) } ?: debridRequester).requestFocus() }
+            runCatching { (lastEdited?.let { requesters.getValue(it) } ?: requesters.getValue(ApiService.TMDB)).requestFocus() }
         }
     }
-    val debridUi = state.services.first { it.service == state.debrid.apiService }
     val otherServices = state.services.filter { !it.service.isDebrid }
     val providerSections = SourceProvider.entries
         .map { it to localizedStringResource(it.sectionResource) }
@@ -178,38 +176,6 @@ private fun SettingsList(
                         color = SettingsMuted,
                     )
                 }
-            }
-            item { SectionTitle(localizedStringResource(StringsR.string.settings_debrid_service)) }
-            item {
-                DebridSelectorCard(
-                    active = state.debrid,
-                    onChange = onDebrid,
-                    modifier = Modifier.focusRequester(debridRequester),
-                )
-            }
-            item(key = "debrid_key") {
-                ServiceCard(
-                    ui = debridUi,
-                    onClick = {
-                        lastEdited = debridUi.service
-                        onEditKey(debridUi.service)
-                    },
-                    modifier = Modifier.focusRequester(requesters.getValue(debridUi.service)),
-                )
-            }
-            item {
-                Text(
-                    if (state.debrid.viaTorrentio && state.debrid.supportsDirectMagnetResolution) {
-                        localizedStringResource(StringsR.string.settings_native_debrid_explanation, state.debrid.title)
-                    } else if (state.debrid.viaTorrentio) {
-                        localizedStringResource(StringsR.string.settings_torrentio_debrid_explanation, state.debrid.title)
-                    } else {
-                        localizedStringResource(StringsR.string.settings_real_debrid_connects_directly_from_the_shield)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = SettingsMuted,
-                    modifier = Modifier.padding(start = 4.dp, top = 2.dp),
-                )
             }
             item { SectionTitle(localizedStringResource(StringsR.string.settings_other_services)) }
             items(otherServices, key = { it.service.name }) { ui ->

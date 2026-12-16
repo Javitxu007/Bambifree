@@ -27,7 +27,8 @@ val traktRedirectUri: String = localProps.getProperty("traktRedirectUri")?.trim(
 
 android {
     namespace = "com.shieldstream.tv"
-    compileSdk = 37
+    compileSdk = 36
+    ndkVersion = "29.0.13846066"
 
     defaultConfig {
         applicationId = "com.shieldstream.tv"
@@ -131,4 +132,67 @@ dependencies {
     testImplementation(libs.mockk)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+}
+
+
+// The torrent engine is built from the pinned stream-server submodule.
+// librqbit is selected to avoid requiring the C++ libtorrent/vcpkg toolchain.
+data class StreamServerTarget(
+    val taskSuffix: String,
+    val abi: String,
+    val rustTarget: String,
+)
+
+val streamServerRoot = rootProject.file("stream-server")
+val streamServerTargets = listOf(
+    StreamServerTarget("Arm64", "arm64-v8a", "aarch64-linux-android"),
+    StreamServerTarget("Armv7", "armeabi-v7a", "armv7-linux-androideabi"),
+    StreamServerTarget("X86_64", "x86_64", "x86_64-linux-android"),
+    StreamServerTarget("X86", "x86", "i686-linux-android"),
+)
+
+streamServerTargets.forEach { target ->
+    tasks.register<Exec>("buildStreamServer${target.taskSuffix}") {
+        workingDir = streamServerRoot.resolve("server")
+        commandLine(
+            "cargo", "ndk",
+            "--target", target.rustTarget,
+            "--platform", "24",
+            "build", "--lib", "--release",
+            "--no-default-features", "--features", "librqbit",
+        )
+    }
+}
+
+tasks.register<Copy>("copyStreamServerJniLibs") {
+    dependsOn(streamServerTargets.map { "buildStreamServer${it.taskSuffix}" })
+    streamServerTargets.forEach { target ->
+        from(streamServerRoot.resolve("target/${target.rustTarget}/release/libstream_server.so")) {
+            into(target.abi)
+        }
+    }
+    into("src/main/jniLibs")
+}
+
+// The Rust server links against the Android NDK's shared C++ runtime.
+val androidNdkHome = providers.environmentVariable("ANDROID_NDK_HOME").orNull
+    ?: error("ANDROID_NDK_HOME must point to the installed Android NDK")
+val cppRuntimeTargets = listOf(
+    "arm64-v8a" to "aarch64-linux-android",
+    "armeabi-v7a" to "arm-linux-androideabi",
+    "x86_64" to "x86_64-linux-android",
+    "x86" to "i686-linux-android",
+)
+
+tasks.register<Copy>("copyAndroidCppSharedRuntime") {
+    cppRuntimeTargets.forEach { (abi, triple) ->
+        from("$androidNdkHome/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple/libc++_shared.so") {
+            into(abi)
+        }
+    }
+    into("src/main/jniLibs")
+}
+
+tasks.named("preBuild") {
+    dependsOn("copyStreamServerJniLibs", "copyAndroidCppSharedRuntime")
 }

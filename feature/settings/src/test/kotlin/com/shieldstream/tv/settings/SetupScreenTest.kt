@@ -91,7 +91,7 @@ class SetupScreenTest {
     fun `playback preferences render Spanish text`() {
         renderStep(SetupStep.PLAYBACK, AppLanguage.ES)
 
-        composeRule.onNodeWithText("PASO 4 DE 4").assertExists()
+        composeRule.onNodeWithText("PASO 3 DE 3").assertExists()
         composeRule.onNodeWithText("AUDIO Y SUBTÍTULOS").assertExists()
         composeRule.onNodeWithText("Idioma de la interfaz").assertExists()
         composeRule.onNodeWithText("Audio preferido").assertExists()
@@ -103,7 +103,7 @@ class SetupScreenTest {
     fun `playback preferences render English text`() {
         renderStep(SetupStep.PLAYBACK, AppLanguage.EN)
 
-        composeRule.onNodeWithText("STEP 4 OF 4").assertExists()
+        composeRule.onNodeWithText("STEP 3 OF 3").assertExists()
         composeRule.onNodeWithText("AUDIO & SUBTITLES").assertExists()
         composeRule.onNodeWithText("Interface language").assertExists()
         composeRule.onNodeWithText("Preferred audio").assertExists()

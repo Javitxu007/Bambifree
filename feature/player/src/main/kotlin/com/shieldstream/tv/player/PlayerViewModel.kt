@@ -14,6 +14,7 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -29,6 +30,7 @@ import com.shieldstream.tv.domain.WatchProgressRepository
 import com.shieldstream.tv.domain.ScrobbleAction
 import com.shieldstream.tv.domain.TrackMemoryRepository
 import com.shieldstream.tv.domain.TraktRepository
+import com.shieldstream.tv.domain.TorrentPlaybackRepository
 import com.shieldstream.tv.media.AudioOutputSwitch
 import com.shieldstream.tv.media.EncodedAudio
 import com.shieldstream.tv.media.Media3Factory
@@ -40,6 +42,7 @@ import com.shieldstream.tv.model.PlaybackVideoInfo
 import com.shieldstream.tv.model.SubtitleAppearance
 import com.shieldstream.tv.model.SubtitlePreference
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -94,6 +97,7 @@ class PlayerViewModel @Inject constructor(
     private val skipSegmentsRepository: SkipSegmentsRepository,
     private val trackMemory: TrackMemoryRepository,
     private val texts: Texts,
+    private val torrentPlaybackRepository: TorrentPlaybackRepository,
 ) : ViewModel() {
 
     private val _player = MutableStateFlow<ExoPlayer?>(null)
@@ -617,9 +621,20 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun onStop() {
+        // The screen can stop from both navigation disposal and Activity lifecycle.
+        // Make teardown idempotent so player release and progress saving happen once.
+        if (!playbackVisible && _player.value == null && playerCreationJob == null) return
         playbackVisible = false
         subtitleCoordinator.onPlaybackStopped()
         sleepTimerControl.reset()
+        // These polling jobs belong to the visible playback session. Do not leave them spinning
+        // while the player screen is stopped (for example when the Activity goes to background).
+        saverJob?.cancel()
+        saverJob = null
+        segmentsJob?.cancel()
+        segmentsJob = null
+        audioSwitchJob?.cancel()
+        audioSwitchJob = null
         playerGeneration++
         playerCreationJob?.cancel()
         playerCreationJob = null
@@ -633,6 +648,12 @@ class PlayerViewModel @Inject constructor(
         }
         _player.value = null
         _videoInfo.value = null
+        // The native stream-server exposes a real shutdown JNI entry point. Stop it only
+        // after ExoPlayer has released the HTTP stream, and never block the UI thread.
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { torrentPlaybackRepository.stopServer() }
+                .onFailure { Log.w("PlayerVM", "No se pudo cerrar el motor torrent", it) }
+        }
     }
 
     fun onStart() {
@@ -640,6 +661,9 @@ class PlayerViewModel @Inject constructor(
         if (_player.value != null || playerCreationJob?.isActive == true) return
         val url = resolvedUrl ?: return
         launchPlayer(url, resumePositionMs)
+        // Recreate the session-scoped polling jobs after returning from the background.
+        startProgressSaver()
+        startSegmentsWatcher()
     }
 
     fun onEarlyDisplayModeReady(player: ExoPlayer) {
@@ -755,23 +779,66 @@ class PlayerViewModel @Inject constructor(
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    Log.w("PlayerVM", "Error de reproducción (${error.errorCodeName})", error)
+                    val httpError = findHttpResponseError(error)
+                    // Include the embedded server's short response body: its HTTP 500
+                    // responses distinguish reader creation from range-seek failures.
+                    // This is evaluated only after an error and does not affect startup.
+                    val httpErrorBody = httpError?.responseBody
+                        ?.toString(Charsets.UTF_8)
+                        ?.replace(Regex("\\s+"), " ")
+                        ?.trim()
+                        ?.take(200)
+                        .orEmpty()
+                    val failureReason = httpError?.let {
+                        if (httpErrorBody.isBlank()) "HTTP ${it.responseCode}"
+                        else "HTTP ${it.responseCode}: $httpErrorBody"
+                    } ?: error.errorCodeName
+                    if (httpError != null) {
+                        Log.w(
+                            "PlayerVM",
+                            "HTTP playback response=${httpError.responseCode} message=${httpError.responseMessage} body=$httpErrorBody uri=${httpError.dataSpec.uri}",
+                            error,
+                        )
+                    } else {
+                        Log.w("PlayerVM", "Error de reproducción (${error.errorCodeName})", error)
+                    }
                     saveProgress()
                     val sourceError = error.errorCode in
                         PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
                     if (sourceError) {
-                        val action = sourceFailover.onSourceOpenError(error.errorCodeName)
+                        val action = sourceFailover.onSourceOpenError(failureReason)
                         if (action != null) {
                             switchSource(player, action)
                             return
                         }
                     }
+
+                    // A 4xx response (except rate-limit/timeout) is normally a definitive bad or
+                    // expired media URL. Do not waste the user's time retrying the same request.
+                    val status = httpError?.responseCode
+                    val definitiveHttpFailure = status != null &&
+                        status in 400..499 && status !in setOf(408, 425, 429)
+                    if (definitiveHttpFailure) {
+                        val action = sourceFailover.onSourcePlaybackError("HTTP $status")
+                        if (action != null) {
+                            switchSource(player, action, savePosition = true)
+                            return
+                        }
+                    }
+
                     if (playbackRetries < 1) {
                         playbackRetries++
                         player.prepare()
                         player.playWhenReady = !spanishOnly || sourceFailover.spanishChecked
                     } else {
-                        sourceFailed(texts.get(StringsR.string.player_playback_stopped, error.errorCodeName))
+                        // The source may have worked initially and then stopped serving segments.
+                        // After one retry, continue with the next candidate from the saved position.
+                        val action = sourceFailover.onSourcePlaybackError(failureReason)
+                        if (action != null) {
+                            switchSource(player, action, savePosition = true)
+                        } else {
+                            sourceFailed(texts.get(StringsR.string.player_playback_stopped, failureReason))
+                        }
                     }
                 }
 
@@ -835,6 +902,15 @@ class PlayerViewModel @Inject constructor(
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setOverrideForType(TrackSelectionOverride(match.first.mediaTrackGroup, match.second))
             .build()
+    }
+
+    private fun findHttpResponseError(error: Throwable): HttpDataSource.InvalidResponseCodeException? {
+        var cause: Throwable? = error
+        while (cause != null) {
+            if (cause is HttpDataSource.InvalidResponseCodeException) return cause
+            cause = cause.cause
+        }
+        return null
     }
 
     private fun trace(stage: String, details: String = "") {

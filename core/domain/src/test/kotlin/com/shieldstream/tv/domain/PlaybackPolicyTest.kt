@@ -10,7 +10,7 @@ import org.junit.Test
 class PlaybackPolicyTest {
     @Test
     fun `automatic full profile preserves previous player defaults`() {
-        val policy = PlaybackPolicy.automatic(512L * MIB)
+        val policy = PlaybackPolicy.automatic(768L * MIB)
 
         assertEquals(MemoryProfile.FULL, policy.memoryProfile)
         assertEquals(50, policy.minBufferSeconds)
@@ -24,10 +24,23 @@ class PlaybackPolicyTest {
         val policy = PlaybackPolicy.automatic(256L * MIB)
 
         assertEquals(MemoryProfile.CONSTRAINED, policy.memoryProfile)
-        assertEquals(30, policy.minBufferSeconds)
-        assertEquals(40, policy.maxBufferSeconds)
-        assertEquals(40 * MIB, policy.targetBufferBytes)
+        assertEquals(20, policy.minBufferSeconds)
+        assertEquals(35, policy.maxBufferSeconds)
+        assertEquals(24 * MIB, policy.targetBufferBytes)
+        assertEquals(2_500, policy.bufferForPlaybackMs)
+        assertEquals(4_000, policy.bufferForPlaybackAfterRebufferMs)
+        assertEquals(0, policy.backBufferMs)
         assertFalse(policy.seekThumbnails)
+    }
+
+
+    @Test
+    fun `automatic profile treats 512 MB app heaps as constrained`() {
+        val policy = PlaybackPolicy.automatic(512L * MIB)
+
+        assertEquals(MemoryProfile.CONSTRAINED, policy.memoryProfile)
+        assertEquals(24 * MIB, policy.targetBufferBytes)
+        assertEquals(0, policy.backBufferMs)
     }
 
     @Test
@@ -45,9 +58,9 @@ class PlaybackPolicyTest {
 
         assertEquals(20, policy.minBufferSeconds)
         assertEquals(40, policy.maxBufferSeconds)
-        assertEquals(64 * MIB, policy.targetBufferBytes)
+        assertEquals(32 * MIB, policy.targetBufferBytes)
         assertEquals(3_000, policy.bufferForPlaybackMs)
-        assertEquals(5_000, policy.backBufferMs)
+        assertEquals(0, policy.backBufferMs)
     }
 
     private companion object {

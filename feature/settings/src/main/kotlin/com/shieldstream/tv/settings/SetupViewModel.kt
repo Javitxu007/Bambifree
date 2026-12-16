@@ -24,9 +24,8 @@ import javax.inject.Inject
 enum class SetupStep(val number: Int?) {
     WELCOME(null),
     TMDB(1),
-    DEBRID(2),
-    SUBDL(3),
-    PLAYBACK(4),
+    SUBDL(2),
+    PLAYBACK(3),
     DONE(null),
 }
 
@@ -108,8 +107,12 @@ class SetupViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SetupUiState.Loading)
 
     fun next() {
-        val current = step.value
-        step.value = SetupStep.entries.getOrElse(current.ordinal + 1) { SetupStep.DONE }
+        step.value = when (step.value) {
+            SetupStep.WELCOME -> SetupStep.TMDB
+            SetupStep.TMDB -> SetupStep.SUBDL
+            SetupStep.SUBDL -> SetupStep.PLAYBACK
+            SetupStep.PLAYBACK, SetupStep.DONE -> SetupStep.DONE
+        }
         error.value = null
     }
 
@@ -117,7 +120,13 @@ class SetupViewModel @Inject constructor(
         if (checking.value) return true
         val current = step.value
         if (current == SetupStep.WELCOME) return false
-        step.value = SetupStep.entries[current.ordinal - 1]
+        step.value = when (current) {
+            SetupStep.WELCOME -> SetupStep.WELCOME
+            SetupStep.TMDB -> SetupStep.WELCOME
+            SetupStep.SUBDL -> SetupStep.TMDB
+            SetupStep.PLAYBACK -> SetupStep.SUBDL
+            SetupStep.DONE -> SetupStep.PLAYBACK
+        }
         error.value = null
         return true
     }
@@ -181,7 +190,6 @@ class SetupViewModel @Inject constructor(
 @HiltViewModel
 class SetupGateViewModel @Inject constructor(apiKeys: ApiKeysRepository) : ViewModel() {
     val needsSetup: Boolean = apiKeys.keys.value.let { keys ->
-        keys[ApiService.TMDB].isNullOrBlank() ||
-            ApiService.entries.filter { it.isDebrid }.all { keys[it].isNullOrBlank() }
+        keys[ApiService.TMDB].isNullOrBlank()
     }
 }

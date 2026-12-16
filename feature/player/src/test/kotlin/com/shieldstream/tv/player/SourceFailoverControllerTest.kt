@@ -130,6 +130,18 @@ class SourceFailoverControllerTest {
         assertNull(fixture.controller.onSourceOpenError("IO_ERROR"))
     }
 
+    @Test
+    fun `playback errors can fail over after a source has already started`() = runTest {
+        val fixture = Fixture(listOf(source(id = "first"), source(id = "second")))
+        fixture.controller.resolve(0).toList()
+        fixture.controller.everPlayed = true
+
+        assertEquals(
+            SourceFailoverAction.SwitchSource(1),
+            fixture.controller.onSourcePlaybackError("HTTP 503"),
+        )
+    }
+
     private class Fixture(
         queue: List<StreamSource>,
         spanishOnly: Boolean = false,

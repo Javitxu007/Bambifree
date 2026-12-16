@@ -51,11 +51,10 @@ internal class StreamSearch(
     fun streams(item: CatalogItem, episode: Episode?): Flow<StreamResults> = channelFlow {
         val aioConfigured = !store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)).isNullOrBlank()
         val enabled = settings.sourceProviders.first()
-        // Los buscadores propios (castellano, The Pirate Bay, Knaben, Nyaa) dan torrents sueltos: se resuelven con el
-        // servicio activo, sea cual sea (por su API o, si la app no la tiene, a través de Torrentio).
-        val providers = SourceProvider.entries.filter {
-            it in enabled && (it != SourceProvider.AIOSTREAMS || aioConfigured)
-        }
+        // Modo sin Debrid: consultar Torrentio, Peerflix y addons instalados, pero aceptar
+        // exclusivamente URLs HTTP directas. Los magnets y endpoints /resolve/ se descartan.
+        val providers = listOf(SourceProvider.TORRENTIO, SourceProvider.PEERFLIX, SourceProvider.AIOSTREAMS)
+            .filter { it in enabled && (it != SourceProvider.AIOSTREAMS || aioConfigured) }
         val imdbId = item.imdbId ?: resolveImdb(item) ?: error(texts.get(StringsR.string.data_imdb_id_missing, item.title))
         val (type, streamId) = if (item.type == MediaType.TV) {
             val ep = episode ?: error(texts.get(StringsR.string.data_pick_an_episode))
@@ -99,7 +98,7 @@ internal class StreamSearch(
                     }
                     r.exceptionOrNull()?.let { Log.w("Catalog", "${texts.get(p.titleResource)} falló: ${it.message}") }
                     r.getOrNull()?.let { list ->
-                        Log.i("Catalog", "${p.name}: ${list.size} fuentes (${list.count { it.isCached }} ⚡) con ${settings.debridService.first().title}")
+                        Log.i("Catalog", "${p.name}: ${list.size} fuentes directas")
                     }
                     lock.withLock {
                         done[p] = r

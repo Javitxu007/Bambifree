@@ -3,6 +3,7 @@ package com.shieldstream.tv.data.di
 import com.shieldstream.tv.domain.PrioritizeSourcesUseCase
 import com.shieldstream.tv.domain.RealDebridRepository
 import com.shieldstream.tv.domain.ResolveStreamUseCase
+import com.shieldstream.tv.domain.TorrentPlaybackRepository
 import com.shieldstream.tv.strings.ResourceResolveStreamTexts
 import com.shieldstream.tv.domain.SettingsRepository
 import com.shieldstream.tv.domain.AllDebridAuthRepository
@@ -33,6 +34,7 @@ object UseCaseModule {
         allDebrid: AllDebridAuthRepository,
         settings: SettingsRepository,
         texts: ResourceResolveStreamTexts,
+        torrentPlayback: TorrentPlaybackRepository,
     ): ResolveStreamUseCase = ResolveStreamUseCase(
         repo,
         allDebridTorrents,
@@ -41,6 +43,7 @@ object UseCaseModule {
         allDebrid,
         settings.debridService,
         texts,
+        torrentPlayback,
     )
 
     @Provides

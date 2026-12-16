@@ -158,7 +158,12 @@ fun PlayerScreen(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            // Navigation can remove the player destination while the Activity remains STARTED.
+            // Release playback here as well; Activity ON_STOP alone does not cover that path.
+            viewModel.onStop()
+        }
     }
 
     val playback = rememberPlaybackState(player)
@@ -440,6 +445,12 @@ fun PlayerScreen(
                     val evaluating = (externalSubs as? ExternalSubsState.Results)?.evaluating == true
                     view.subtitleView?.applySubtitleAppearance(subtitleAppearance)
                     view.subtitleView?.visibility = if (activeExternal != null || evaluating) View.GONE else View.VISIBLE
+                },
+                // Detach Media3 from the Android view as soon as the player screen leaves composition.
+                // This releases the surface reference before the ViewModel releases ExoPlayer.
+                onRelease = { view ->
+                    view.player = null
+                    view.keepScreenOn = false
                 },
                 modifier = Modifier.fillMaxSize(),
             )

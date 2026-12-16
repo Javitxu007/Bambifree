@@ -70,7 +70,7 @@ class PhoneConfigControllerTest {
 
         assertTrue(result is PhoneConfigUpdateResult.Success)
         coVerify(exactly = 1) { apiKeys.set(ApiService.TMDB, "new-key") }
-        coVerify(exactly = 1) { settings.setDebridService(DebridService.ALLDEBRID) }
+        coVerify(exactly = 0) { settings.setDebridService(any()) }
         coVerify(exactly = 1) { settings.setLightweightUi(false) }
         coVerify(exactly = 1) { settings.setExperimentalSubtitleSync(true) }
         coVerify(exactly = 1) { settings.setAutoNextEpisode(true) }
@@ -234,7 +234,7 @@ class PhoneConfigControllerTest {
         assertEquals(SetupAudioPreference.SPANISH.name, config.setup?.audio)
         assertEquals(SubtitlePreference.SPANISH.name, config.setup?.subtitles)
         assertTrue(config.setup?.complete == true)
-        assertTrue(config.keys.first { it.service == ApiService.ALLDEBRID.name }.required)
+        assertTrue(config.keys.none { ApiService.valueOf(it.service).isDebrid })
         assertTrue(config.keys.none { it.service == ApiService.AIOSTREAMS.name })
     }
 
@@ -254,14 +254,16 @@ class PhoneConfigControllerTest {
     }
 
     @Test
-    fun `setup cannot remove the selected debrid key`() = runTest {
-        val result = controller.update(
-            update(keys = listOf(PhoneKeyUpdateDto(ApiService.ALLDEBRID.name, remove = true))),
-            PhoneConfigMode.SETUP,
-        )
-
-        assertTrue(result is PhoneConfigUpdateResult.ValidationFailed)
-        coVerify(exactly = 0) { apiKeys.set(any(), any()) }
+    fun `phone configuration rejects debrid key updates`() = runTest {
+        try {
+            controller.update(
+                update(keys = listOf(PhoneKeyUpdateDto(ApiService.ALLDEBRID.name, remove = true))),
+                PhoneConfigMode.SETUP,
+            )
+            fail("Expected an invalid request")
+        } catch (_: IllegalArgumentException) {
+            coVerify(exactly = 0) { apiKeys.set(any(), any()) }
+        }
     }
 
     @Test

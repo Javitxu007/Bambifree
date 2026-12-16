@@ -28,7 +28,7 @@
     <string name="setup_offcloud_step_account">Entra en offcloud.com con tu cuenta.</string>
     <string name="setup_offcloud_step_settings">Abre «Account» y busca tu API key.</string>
     <string name="setup_copy_key">Cópiala y escríbela aquí.</string>
-    <string name="setup_step_counter">PASO %1$d DE 4</string>
+    <string name="setup_step_counter">PASO %1$d DE 3</string>
     <string name="setup_welcome_title">Vamos a dejar Bambi listo</string>
     <string name="setup_welcome_body">Son 4 pasos y solo se hace una vez. Ten a mano el móvil o el ordenador para sacar las claves.</string>
     <string name="setup_catalog_artwork">Portadas y sinopsis (TMDB)</string>

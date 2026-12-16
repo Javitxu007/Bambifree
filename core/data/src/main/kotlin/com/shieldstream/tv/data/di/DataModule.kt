@@ -34,6 +34,8 @@ import com.shieldstream.tv.data.repository.MyListRepositoryImpl
 import com.shieldstream.tv.domain.MyListRepository
 import com.shieldstream.tv.domain.RequestRepository
 import com.shieldstream.tv.domain.TrackMemoryRepository
+import com.shieldstream.tv.domain.TorrentPlaybackRepository
+import com.stremio.mobile.server.JniStreamingServerController
 import com.shieldstream.tv.data.repository.TrackMemoryRepositoryImpl
 import com.shieldstream.tv.data.repository.RequestRepositoryImpl
 import dagger.Binds
@@ -53,6 +55,10 @@ abstract class DataModule {
     @Binds
     @Singleton
     abstract fun bindAllDebridRepository(impl: AllDebridRepositoryImpl): AllDebridRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindTorrentPlaybackRepository(impl: JniStreamingServerController): TorrentPlaybackRepository
 
     @Binds
     @Singleton
