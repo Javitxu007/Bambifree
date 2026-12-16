@@ -330,6 +330,9 @@ jobs:
           vcpkgJsonGlob: 'stream-server/vcpkg.json'
           runVcpkgInstall: false
 
+      - name: Export vcpkg root for native Rust builds
+        run: echo "VCPKG_ROOT=${GITHUB_WORKSPACE}/vcpkg" >> "$GITHUB_ENV"
+
       - name: Install libtorrent and OpenSSL for all Android ABIs
         working-directory: stream-server
         run: |
