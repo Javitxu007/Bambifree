@@ -42,13 +42,13 @@ data class PlaybackPolicy(
 ) {
     companion object {
         private const val MIB = 1024 * 1024
-        private const val CONSTRAINED_HEAP_LIMIT_BYTES = 256L * MIB
+        private const val CONSTRAINED_HEAP_LIMIT_BYTES = 512L * MIB
 
         fun automatic(heapLimitBytes: Long): PlaybackPolicy = if (heapLimitBytes <= CONSTRAINED_HEAP_LIMIT_BYTES) {
             PlaybackPolicy(
                 minBufferSeconds = 20,
                 maxBufferSeconds = 35,
-                targetBufferBytes = 32 * MIB,
+                targetBufferBytes = 24 * MIB,
                 bufferForPlaybackMs = 2_500,
                 bufferForPlaybackAfterRebufferMs = 4_000,
                 backBufferMs = 0,
@@ -74,10 +74,10 @@ data class PlaybackPolicy(
             return PlaybackPolicy(
                 minBufferSeconds = minOf(if (lowMemory) 20 else 50, seconds),
                 maxBufferSeconds = seconds,
-                targetBufferBytes = (if (lowMemory) 64 else 112) * MIB,
+                targetBufferBytes = (if (lowMemory) 32 else 112) * MIB,
                 bufferForPlaybackMs = if (lowMemory) 3_000 else 5_000,
                 bufferForPlaybackAfterRebufferMs = if (lowMemory) 5_000 else 10_000,
-                backBufferMs = if (lowMemory) 5_000 else 15_000,
+                backBufferMs = if (lowMemory) 0 else 15_000,
                 seekThumbnails = seekThumbnails,
                 memoryProfile = if (lowMemory) MemoryProfile.CONSTRAINED else MemoryProfile.FULL,
             )
