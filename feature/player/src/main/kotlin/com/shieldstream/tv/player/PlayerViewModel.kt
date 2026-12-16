@@ -780,14 +780,23 @@ class PlayerViewModel @Inject constructor(
 
                 override fun onPlayerError(error: PlaybackException) {
                     val httpError = findHttpResponseError(error)
-                    // Keep the actual HTTP status in failover diagnostics and the final
-                    // user-facing error; ERROR_CODE_IO_BAD_HTTP_STATUS alone hides the cause.
-                    val failureReason = httpError?.let { "HTTP ${it.responseCode}" }
-                        ?: error.errorCodeName
+                    // Include the embedded server's short response body: its HTTP 500
+                    // responses distinguish reader creation from range-seek failures.
+                    // This is evaluated only after an error and does not affect startup.
+                    val httpErrorBody = httpError?.responseBody
+                        ?.toString(Charsets.UTF_8)
+                        ?.replace(Regex("\\s+"), " ")
+                        ?.trim()
+                        ?.take(200)
+                        .orEmpty()
+                    val failureReason = httpError?.let {
+                        if (httpErrorBody.isBlank()) "HTTP ${it.responseCode}"
+                        else "HTTP ${it.responseCode}: $httpErrorBody"
+                    } ?: error.errorCodeName
                     if (httpError != null) {
                         Log.w(
                             "PlayerVM",
-                            "HTTP playback response=${httpError.responseCode} message=${httpError.responseMessage} uri=${httpError.dataSpec.uri}",
+                            "HTTP playback response=${httpError.responseCode} message=${httpError.responseMessage} body=$httpErrorBody uri=${httpError.dataSpec.uri}",
                             error,
                         )
                     } else {
