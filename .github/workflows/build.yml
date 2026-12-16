@@ -170,6 +170,71 @@ jobs:
               backend = backend.replace(old_reader, new_reader, 1)
           backend_path.write_text(backend)
 
+          # The generic HTTP 500 currently hides the exact backend error because
+          # Engine::get_file_with_intent converts every reader error to Option::None.
+          # Preserve the fast path, but record the complete librqbit error chain.
+          enginefs_path = Path("stream-server/enginefs/src/engine.rs")
+          enginefs = enginefs_path.read_text()
+          old_index_check = """        if file_idx >= files.len() {
+                      return None;
+                  }"""
+          new_index_check = """        if file_idx >= files.len() {
+                      tracing::warn!(
+                          info_hash = %self.info_hash,
+                          file_idx,
+                          file_count = files.len(),
+                          "get_file_with_intent rejected file index outside torrent metadata"
+                      );
+                      return None;
+                  }"""
+          if old_index_check in enginefs:
+              enginefs = enginefs.replace(old_index_check, new_index_check, 1)
+          elif new_index_check not in enginefs:
+              raise SystemExit("Could not find Engine::get_file_with_intent file-index check")
+
+          old_reader_call = """        let reader = self
+                      .handle
+                      .get_file_reader(
+                          file_idx,
+                          start_offset,
+                          priority,
+                          bitrate.map(|b| b / 8),
+                          intent,
+                      )
+                      .await
+                      .ok()?;"""
+          new_reader_call = """        let reader = match self
+                      .handle
+                      .get_file_reader(
+                          file_idx,
+                          start_offset,
+                          priority,
+                          bitrate.map(|b| b / 8),
+                          intent,
+                      )
+                      .await
+                  {
+                      Ok(reader) => reader,
+                      Err(error) => {
+                          tracing::error!(
+                              info_hash = %self.info_hash,
+                              file_idx,
+                              start_offset,
+                              priority,
+                              intent = ?intent,
+                              error = %error,
+                              error_chain = %format!("{error:#}"),
+                              "get_file_with_intent could not open torrent reader"
+                          );
+                          return None;
+                      }
+                  };"""
+          if old_reader_call in enginefs:
+              enginefs = enginefs.replace(old_reader_call, new_reader_call, 1)
+          elif new_reader_call not in enginefs:
+              raise SystemExit("Could not find Engine::get_file_with_intent reader call")
+          enginefs_path.write_text(enginefs)
+
           server_path = Path("stream-server/server/src/lib.rs")
           server = server_path.read_text()
           import_anchor = "use enginefs::EngineFS;"
