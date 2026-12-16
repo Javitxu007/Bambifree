@@ -135,31 +135,45 @@ dependencies {
 }
 
 
-// The torrent engine is built from the pinned stream-server submodule.
-// librqbit is selected to avoid requiring the C++ libtorrent/vcpkg toolchain.
+// Experimental build: use the same libtorrent backend as the Stremio Native Android
+// reference client. The workflow installs each ABI's vcpkg dependencies before Gradle runs.
 data class StreamServerTarget(
     val taskSuffix: String,
     val abi: String,
     val rustTarget: String,
+    val vcpkgTriplet: String,
+    val vcpkgArch: String,
+    val makeHost: String,
+    val androidAbi: String,
 )
 
 val streamServerRoot = rootProject.file("stream-server")
+val vcpkgRoot = providers.environmentVariable("VCPKG_ROOT").orNull
 val streamServerTargets = listOf(
-    StreamServerTarget("Arm64", "arm64-v8a", "aarch64-linux-android"),
-    StreamServerTarget("Armv7", "armeabi-v7a", "armv7-linux-androideabi"),
-    StreamServerTarget("X86_64", "x86_64", "x86_64-linux-android"),
-    StreamServerTarget("X86", "x86", "i686-linux-android"),
+    StreamServerTarget("Arm64", "arm64-v8a", "aarch64-linux-android", "arm64-android", "arm64", "aarch64-linux-android", "arm64-v8a"),
+    StreamServerTarget("Armv7", "armeabi-v7a", "armv7-linux-androideabi", "arm-android", "arm", "armv7a-linux-androideabi", "armeabi-v7a"),
+    StreamServerTarget("X86_64", "x86_64", "x86_64-linux-android", "x64-android", "x64", "x86_64-linux-android", "x86_64"),
+    StreamServerTarget("X86", "x86", "i686-linux-android", "x86-android", "x86", "i686-linux-android", "x86"),
 )
 
 streamServerTargets.forEach { target ->
     tasks.register<Exec>("buildStreamServer${target.taskSuffix}") {
         workingDir = streamServerRoot.resolve("server")
+        val installedDir = rootProject.file("vcpkg_installed-${target.abi}").absolutePath
+        val tripletRoot = "${installedDir}/${target.vcpkgTriplet}"
+        vcpkgRoot?.let { environment("VCPKG_ROOT", it) }
+        environment("VCPKG_INSTALLED_DIR", installedDir)
+        environment("VCPKGRS_TRIPLET", target.vcpkgTriplet)
+        environment("PKG_CONFIG_ALLOW_CROSS", "1")
+        environment("PKG_CONFIG_PATH", "${tripletRoot}/lib/pkgconfig")
+        environment("PKG_CONFIG_SYSROOT_DIR", tripletRoot)
+        environment("OPENSSL_DIR", tripletRoot)
         commandLine(
             "cargo", "ndk",
             "--target", target.rustTarget,
             "--platform", "24",
             "build", "--lib", "--release",
-            "--no-default-features", "--features", "librqbit",
+            "--no-default-features", "--features", "libtorrent",
         )
     }
 }
