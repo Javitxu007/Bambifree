@@ -17,6 +17,7 @@ import com.shieldstream.tv.domain.SettingsRepository
 import com.shieldstream.tv.domain.SkipSegmentsRepository
 import com.shieldstream.tv.domain.SubtitleRepository
 import com.shieldstream.tv.domain.TraktRepository
+import com.shieldstream.tv.domain.TorrentPlaybackRepository
 import com.shieldstream.tv.domain.WatchProgressRepository
 import com.shieldstream.tv.media.Media3Factory
 import com.shieldstream.tv.media.PlaybackPolicyProvider
@@ -319,6 +320,7 @@ class PlayerViewModelTest {
                 watchProgress = watchProgress,
                 subtitles = mockk<SubtitleRepository>(relaxed = true),
                 trakt = mockk<TraktRepository>(relaxed = true),
+                torrentPlaybackRepository = mockk<TorrentPlaybackRepository>(relaxed = true),
                 skipSegmentsRepository = mockk<SkipSegmentsRepository>(relaxed = true),
                 trackMemory = mockk(relaxed = true),
                 texts = mockk<Texts>(relaxed = true),
