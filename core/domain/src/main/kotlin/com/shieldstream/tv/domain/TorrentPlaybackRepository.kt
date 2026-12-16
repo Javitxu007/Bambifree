@@ -8,4 +8,7 @@ import com.shieldstream.tv.model.StreamSource
  */
 interface TorrentPlaybackRepository {
     suspend fun streamUrl(source: StreamSource): String
+
+    /** Stops the embedded torrent engine after its player session has been released. */
+    suspend fun stopServer()
 }
