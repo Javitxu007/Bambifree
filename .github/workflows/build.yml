@@ -141,6 +141,33 @@ jobs:
           if old_lifecycle not in backend:
               raise SystemExit("Could not find librqbit torrent lifecycle methods")
           backend = backend.replace(old_lifecycle, new_lifecycle, 1)
+
+          # librqbit may still be initializing when the first HTTP range arrives.
+          # Its stream() API only opens readers in paused/live states; wait briefly
+          # for initialization and preserve the underlying state/error in diagnostics.
+          old_reader = """        let stream = self
+                      .handle
+                      .clone()
+                      .stream(file_idx)
+                      .context("Failed to stream from librqbit")?;
+                  Ok(Box::new(stream))"""
+          new_reader = """        tokio::time::timeout(Duration::from_secs(20), self.handle.wait_until_initialized())
+                      .await
+                      .context("Timed out waiting for librqbit torrent initialization")?
+                      .context("librqbit torrent failed to initialize before opening stream")?;
+
+                  let state_name = self.handle.with_state(|state| state.name());
+                  let stream = self
+                      .handle
+                      .clone()
+                      .stream(file_idx)
+                      .with_context(|| format!("Failed to open librqbit stream (torrent_state={})", state_name))?;
+                  Ok(Box::new(stream))"""
+          if old_reader not in backend:
+              if new_reader not in backend:
+                  raise SystemExit("Could not find librqbit file reader implementation")
+          else:
+              backend = backend.replace(old_reader, new_reader, 1)
           backend_path.write_text(backend)
 
           server_path = Path("stream-server/server/src/lib.rs")
