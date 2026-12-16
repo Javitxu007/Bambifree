@@ -333,6 +333,14 @@ jobs:
       - name: Export vcpkg root for native Rust builds
         run: echo "VCPKG_ROOT=${GITHUB_WORKSPACE}/vcpkg" >> "$GITHUB_ENV"
 
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK platform and NDK
+        run: sdkmanager "platforms;android-36" "ndk;29.0.13846066"
+
       - name: Install libtorrent and OpenSSL for all Android ABIs
         working-directory: stream-server
         run: |
@@ -395,14 +403,6 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Set up Android SDK command-line tools
-        uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-
-      - name: Install Android SDK platform and NDK
-        run: sdkmanager "platforms;android-36" "ndk;29.0.13846066"
 
       - name: Set up Rust for Android
         uses: dtolnay/rust-toolchain@stable
