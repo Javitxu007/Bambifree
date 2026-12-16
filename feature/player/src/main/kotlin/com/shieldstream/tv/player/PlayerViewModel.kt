@@ -30,6 +30,7 @@ import com.shieldstream.tv.domain.WatchProgressRepository
 import com.shieldstream.tv.domain.ScrobbleAction
 import com.shieldstream.tv.domain.TrackMemoryRepository
 import com.shieldstream.tv.domain.TraktRepository
+import com.shieldstream.tv.domain.TorrentPlaybackRepository
 import com.shieldstream.tv.media.AudioOutputSwitch
 import com.shieldstream.tv.media.EncodedAudio
 import com.shieldstream.tv.media.Media3Factory
@@ -41,6 +42,7 @@ import com.shieldstream.tv.model.PlaybackVideoInfo
 import com.shieldstream.tv.model.SubtitleAppearance
 import com.shieldstream.tv.model.SubtitlePreference
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -95,6 +97,7 @@ class PlayerViewModel @Inject constructor(
     private val skipSegmentsRepository: SkipSegmentsRepository,
     private val trackMemory: TrackMemoryRepository,
     private val texts: Texts,
+    private val torrentPlaybackRepository: TorrentPlaybackRepository,
 ) : ViewModel() {
 
     private val _player = MutableStateFlow<ExoPlayer?>(null)
@@ -645,6 +648,12 @@ class PlayerViewModel @Inject constructor(
         }
         _player.value = null
         _videoInfo.value = null
+        // The native stream-server exposes a real shutdown JNI entry point. Stop it only
+        // after ExoPlayer has released the HTTP stream, and never block the UI thread.
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { torrentPlaybackRepository.stopServer() }
+                .onFailure { Log.w("PlayerVM", "No se pudo cerrar el motor torrent", it) }
+        }
     }
 
     fun onStart() {
