@@ -780,14 +780,22 @@ class PlayerViewModel @Inject constructor(
 
                 override fun onPlayerError(error: PlaybackException) {
                     val httpError = findHttpResponseError(error)
-                    // Keep the actual HTTP status in failover diagnostics and the final
-                    // user-facing error; ERROR_CODE_IO_BAD_HTTP_STATUS alone hides the cause.
-                    val failureReason = httpError?.let { "HTTP ${it.responseCode}" }
-                        ?: error.errorCodeName
+                    // Preserve the server's response body: HTTP 500 alone does not tell us
+                    // whether opening the torrent reader, seeking, or creating the engine failed.
+                    val httpErrorBody = httpError?.responseBody
+                        ?.toString(Charsets.UTF_8)
+                        ?.replace(Regex("\\s+"), " ")
+                        ?.trim()
+                        ?.take(240)
+                        .orEmpty()
+                    val failureReason = httpError?.let {
+                        if (httpErrorBody.isBlank()) "HTTP ${it.responseCode}"
+                        else "HTTP ${it.responseCode}: $httpErrorBody"
+                    } ?: error.errorCodeName
                     if (httpError != null) {
                         Log.w(
                             "PlayerVM",
-                            "HTTP playback response=${httpError.responseCode} message=${httpError.responseMessage} uri=${httpError.dataSpec.uri}",
+                            "HTTP playback response=${httpError.responseCode} message=${httpError.responseMessage} body=$httpErrorBody uri=${httpError.dataSpec.uri}",
                             error,
                         )
                     } else {
