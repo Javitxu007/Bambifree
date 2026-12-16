@@ -46,12 +46,12 @@ data class PlaybackPolicy(
 
         fun automatic(heapLimitBytes: Long): PlaybackPolicy = if (heapLimitBytes <= CONSTRAINED_HEAP_LIMIT_BYTES) {
             PlaybackPolicy(
-                minBufferSeconds = 30,
-                maxBufferSeconds = 40,
-                targetBufferBytes = 40 * MIB,
-                bufferForPlaybackMs = 3_000,
-                bufferForPlaybackAfterRebufferMs = 5_000,
-                backBufferMs = 5_000,
+                minBufferSeconds = 20,
+                maxBufferSeconds = 35,
+                targetBufferBytes = 32 * MIB,
+                bufferForPlaybackMs = 2_500,
+                bufferForPlaybackAfterRebufferMs = 4_000,
+                backBufferMs = 0,
                 seekThumbnails = false,
                 memoryProfile = MemoryProfile.CONSTRAINED,
             )
