@@ -270,6 +270,8 @@ class ResolveStreamUseCaseTest {
             calls++
             return "http://127.0.0.1:11470/stream/${source.infoHash}/${source.fileIdx ?: -1}"
         }
+
+        override suspend fun stopServer() = Unit
     }
 
     private class Fixture {
