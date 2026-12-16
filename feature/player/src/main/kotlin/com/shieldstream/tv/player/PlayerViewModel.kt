@@ -288,6 +288,8 @@ class PlayerViewModel @Inject constructor(
         Log.i("PlayerVM", "Fuente ${event.index + 1}/${queueSnapshot.size}: ${(source.fileName ?: source.title).take(120)}")
         playingFileName = source.fileName ?: source.title
         currentSourceId = source.id
+        // Retry budget belongs to this source, not to each brief return to PLAYING.
+        playbackRetries = 0
         val resumeAt = savedResumePosition()
         trackSelectionToRestore = null // Es otra fuente: las pistas de la anterior no aplican.
         launchPlayer(event.url, startPositionMs = resumeAt)
@@ -822,7 +824,6 @@ class PlayerViewModel @Inject constructor(
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) {
-                        playbackRetries = 0
                         sourceFailover.everPlayed = true
                     }
                     if (!isPlaying) saveProgress()
