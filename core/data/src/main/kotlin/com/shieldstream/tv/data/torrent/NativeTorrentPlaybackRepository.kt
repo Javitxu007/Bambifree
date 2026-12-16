@@ -66,6 +66,17 @@ class JniStreamingServerController @Inject constructor(
         }
     }
 
+    override suspend fun stopServer() = startMutex.withLock {
+        withContext(Dispatchers.IO) {
+            if (serverBaseUrl != null) {
+                Log.i(TAG, "Stopping embedded torrent server after playback")
+                runCatching { stopServerNative() }
+                    .onFailure { Log.w(TAG, "Could not stop embedded torrent server cleanly", it) }
+                serverBaseUrl = null
+            }
+        }
+    }
+
     private suspend fun ensureServer(): String = startMutex.withLock {
         serverBaseUrl?.takeIf { isReachable(it) }?.let { return it }
 
@@ -150,6 +161,9 @@ class JniStreamingServerController @Inject constructor(
         val INFO_HASH = Regex("(?i)^[a-f0-9]{40}$")
         val NATIVE_LOCK = Any()
         @Volatile var nativeLibraryLoaded = false
+
+        @JvmStatic
+        private external fun stopServerNative()
 
         @JvmStatic
         private external fun startServerNative(
