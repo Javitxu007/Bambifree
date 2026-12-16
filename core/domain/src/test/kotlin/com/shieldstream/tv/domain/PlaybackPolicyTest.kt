@@ -24,9 +24,12 @@ class PlaybackPolicyTest {
         val policy = PlaybackPolicy.automatic(256L * MIB)
 
         assertEquals(MemoryProfile.CONSTRAINED, policy.memoryProfile)
-        assertEquals(30, policy.minBufferSeconds)
-        assertEquals(40, policy.maxBufferSeconds)
-        assertEquals(40 * MIB, policy.targetBufferBytes)
+        assertEquals(20, policy.minBufferSeconds)
+        assertEquals(35, policy.maxBufferSeconds)
+        assertEquals(32 * MIB, policy.targetBufferBytes)
+        assertEquals(2_500, policy.bufferForPlaybackMs)
+        assertEquals(4_000, policy.bufferForPlaybackAfterRebufferMs)
+        assertEquals(0, policy.backBufferMs)
         assertFalse(policy.seekThumbnails)
     }
 
