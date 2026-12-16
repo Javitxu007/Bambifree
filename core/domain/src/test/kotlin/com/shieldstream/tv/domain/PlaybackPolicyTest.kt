@@ -10,7 +10,7 @@ import org.junit.Test
 class PlaybackPolicyTest {
     @Test
     fun `automatic full profile preserves previous player defaults`() {
-        val policy = PlaybackPolicy.automatic(512L * MIB)
+        val policy = PlaybackPolicy.automatic(768L * MIB)
 
         assertEquals(MemoryProfile.FULL, policy.memoryProfile)
         assertEquals(50, policy.minBufferSeconds)
