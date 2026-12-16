@@ -780,6 +780,10 @@ class PlayerViewModel @Inject constructor(
 
                 override fun onPlayerError(error: PlaybackException) {
                     val httpError = findHttpResponseError(error)
+                    // Keep the actual HTTP status in failover diagnostics and the final
+                    // user-facing error; ERROR_CODE_IO_BAD_HTTP_STATUS alone hides the cause.
+                    val failureReason = httpError?.let { "HTTP ${it.responseCode}" }
+                        ?: error.errorCodeName
                     if (httpError != null) {
                         Log.w(
                             "PlayerVM",
@@ -793,7 +797,7 @@ class PlayerViewModel @Inject constructor(
                     val sourceError = error.errorCode in
                         PlaybackException.ERROR_CODE_IO_UNSPECIFIED..PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
                     if (sourceError) {
-                        val action = sourceFailover.onSourceOpenError(error.errorCodeName)
+                        val action = sourceFailover.onSourceOpenError(failureReason)
                         if (action != null) {
                             switchSource(player, action)
                             return
@@ -820,11 +824,11 @@ class PlayerViewModel @Inject constructor(
                     } else {
                         // The source may have worked initially and then stopped serving segments.
                         // After one retry, continue with the next candidate from the saved position.
-                        val action = sourceFailover.onSourcePlaybackError(error.errorCodeName)
+                        val action = sourceFailover.onSourcePlaybackError(failureReason)
                         if (action != null) {
                             switchSource(player, action, savePosition = true)
                         } else {
-                            sourceFailed(texts.get(StringsR.string.player_playback_stopped, error.errorCodeName))
+                            sourceFailed(texts.get(StringsR.string.player_playback_stopped, failureReason))
                         }
                     }
                 }
