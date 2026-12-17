@@ -35,6 +35,8 @@ import com.shieldstream.tv.model.SubtitleAppearance
 import com.shieldstream.tv.model.SubtitleColor
 import com.shieldstream.tv.model.SubtitlePreference
 import com.shieldstream.tv.strings.Texts
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -138,12 +140,21 @@ class PlayerViewModelTest {
         every { players.player(0).currentPosition } returns 33_768L
         vm.onStop()
         kotlinx.coroutines.withTimeout(5000L) { stopped.await() }
-        vm.onStart()
+        // Plain JVM Android stubs return null from Uri.parse. Give only the
+        // new endpoint a real test identity so reuse of the old port still fails.
+        val expectedUri = mockk<android.net.Uri>(relaxed = true)
+        mockkStatic(android.net.Uri::class)
         try {
+            every { android.net.Uri.parse(fresh) } returns expectedUri
+            vm.onStart()
             val resumed = kotlinx.coroutines.withTimeout(5000L) { vm.player.first { it != null } }!!
             coVerify(exactly = 1) { repository.streamUrl(any()) }
-            verify { resumed.setMediaItem(match { it.localConfiguration?.uri.toString() == fresh }, 33_768L) }
+            val item = slot<androidx.media3.common.MediaItem>()
+            verify(exactly = 1) { resumed.setMediaItem(capture(item), 33_768L) }
+            org.junit.Assert.assertSame("Expected the reopened local endpoint",
+                expectedUri, item.captured.localConfiguration?.uri)
         } finally {
+            unmockkStatic(android.net.Uri::class)
             vm.onStop()
         }
     }
