@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
@@ -88,6 +89,33 @@ class PlayerViewModelTest {
 
         assertNull(viewModel.player.value)
         viewModel.onStop()
+    }
+
+    @Test
+    fun `transient playback error retries once at the saved position even after playback resumes`() = runBlocking {
+        val players = FakePlayers(Tracks.EMPTY)
+        val viewModel = fixture(players, flowOf(40), SubtitlePreference.OFF).viewModel
+        viewModel.start()
+        yield()
+        val player = players.player(0)
+        val listener = players.listener(0)
+        every { player.duration } returns 120_000L
+        every { player.currentPosition } returns 33_768L
+        val error = PlaybackException("test timeout", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+
+        try {
+            listener.onIsPlayingChanged(true)
+            listener.onPlayerError(error)
+            verify(exactly = 1) { player.setMediaItem(any(), 33_768L) }
+            // Initial prepare and one recovery prepare only.
+            verify(exactly = 2) { player.prepare() }
+            listener.onIsPlayingChanged(true)
+            listener.onPlayerError(error)
+            verify(exactly = 2) { player.prepare() }
+            verify(exactly = 1) { player.setMediaItem(any(), 33_768L) }
+        } finally {
+            viewModel.onStop()
+        }
     }
 
     @Test

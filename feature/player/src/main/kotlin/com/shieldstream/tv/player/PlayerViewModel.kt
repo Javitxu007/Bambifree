@@ -199,7 +199,6 @@ class PlayerViewModel @Inject constructor(
     private var currentSourceId: String? = null
     private var resumePositionMs = 0L
 
-    private var playbackRetries = 0
     private var rememberedTracksApplied = false
     /** Con velocidad != 1x se fuerza PCM (sin passthrough) para que ExoPlayer pueda aplicarla. */
     private var forcePcmAudio = false
@@ -710,6 +709,8 @@ class PlayerViewModel @Inject constructor(
         _videoInfo.value = null
         var activeDecoderName: String? = null
         val diagnostics = PlaybackDiagnostics()
+        // Retry budget belongs to this player instance, not each READY/playing transition.
+        var playbackRetries = 0
         fun updateVideoInfo(format: Format? = player.videoFormat) {
             if (format != null) _videoInfo.value = VideoFormatInspector.inspect(format, activeDecoderName)
         }
@@ -851,6 +852,12 @@ class PlayerViewModel @Inject constructor(
 
                     if (playbackRetries < 1) {
                         playbackRetries++
+                        val restartAt = if (sourceFailover.everPlayed) {
+                            player.currentPosition.coerceAtLeast(0L)
+                        } else {
+                            maxOf(startPositionMs, player.currentPosition, 0L)
+                        }
+                        player.setMediaItem(player.currentMediaItem ?: buildMediaItem(url), restartAt)
                         player.prepare()
                         player.playWhenReady = !spanishOnly || sourceFailover.spanishChecked
                     } else {
@@ -867,7 +874,6 @@ class PlayerViewModel @Inject constructor(
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) {
-                        playbackRetries = 0
                         sourceFailover.everPlayed = true
                     }
                     if (!isPlaying) saveProgress()
