@@ -1,0 +1,85 @@
+name: BambiFree RAM engine device lab
+on:
+  push:
+    branches: [experiment/ram-engine-validation]
+    paths:
+      - 'ram-lab/**'
+      - 'experiments/ram-engine/android/**'
+      - '.github/workflows/build-ram-lab.yml'
+      - 'settings.gradle.kts'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ram-lab-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: YouROK/TorrServer
+          ref: 248c2cf075aa7300980e741af8e7e1c9cd8f61e4
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: candidate/server/go.mod
+          cache-dependency-path: candidate/server/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-36" "ndk;29.0.13846066"
+      - name: Generate original long test video
+        run: |
+          mkdir -p ram-lab/src/main/assets
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=12 -t 1800 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -b:v 240k -minrate 240k -maxrate 240k -bufsize 480k -x264-params nal-hrd=cbr -movflags +faststart -an ram-lab/src/main/assets/fixture.mp4
+          test "$(stat -c %s ram-lab/src/main/assets/fixture.mp4)" -gt $((32*1024*1024))
+          test "$(stat -c %s ram-lab/src/main/assets/fixture.mp4)" -lt $((70*1024*1024))
+      - name: Compile isolated engine and verify full HTTP transfer
+        run: |
+          mkdir -p candidate/server/cmd/bambi-ram-lab "$RUNNER_TEMP/lab-work"
+          cp experiments/ram-engine/android/main.go candidate/server/cmd/bambi-ram-lab/
+          cp experiments/ram-engine/android/cache_metrics.go candidate/server/torr/storage/torrstor/bambi_metrics.go
+          (cd candidate/server && go build -ldflags=-checklinkname=0 -tags=nosqlite -o "$RUNNER_TEMP/ram-lab-host" ./cmd/bambi-ram-lab)
+          fixture="$PWD/ram-lab/src/main/assets/fixture.mp4"
+          "$RUNNER_TEMP/ram-lab-host" "$fixture" "$RUNNER_TEMP/lab-work" >"$RUNNER_TEMP/lab.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; tail -30 "$RUNNER_TEMP/lab.log"' EXIT
+          for i in $(seq 1 60); do
+            url="$(sed -n 's/^READY //p' "$RUNNER_TEMP/lab.log" | head -1)"
+            if [ -n "$url" ]; then break; fi
+            kill -0 "$pid"
+            sleep 1
+          done
+          test -n "$url"
+          curl --fail --max-time 180 "$url" -o "$RUNNER_TEMP/lab-received.mp4"
+          cmp "$fixture" "$RUNNER_TEMP/lab-received.mp4"
+          curl --fail --max-time 60 -H 'Range: bytes=1048576-2097151' "$url" -o "$RUNNER_TEMP/lab-range"
+          dd if="$fixture" bs=1M skip=1 count=1 status=none | cmp - "$RUNNER_TEMP/lab-range"
+          ffprobe -v error -show_entries format=duration "$RUNNER_TEMP/lab-received.mp4"
+      - name: Build ARMv7 engine and APK
+        run: |
+          dest="$PWD/ram-lab/src/main/jniLibs/armeabi-v7a"
+          mkdir -p "$dest"
+          ndk="$ANDROID_HOME/ndk/29.0.13846066/toolchains/llvm/prebuilt/linux-x86_64"
+          (cd candidate/server && CC="$ndk/bin/armv7a-linux-androideabi23-clang" CGO_ENABLED=1 GOOS=android GOARCH=arm GOARM=7 go build -ldflags="-s -w -checklinkname=0" -tags=nosqlite -trimpath -o "$dest/libbambi_ram_lab.so" ./cmd/bambi-ram-lab)
+          file "$dest/libbambi_ram_lab.so"
+          bash ./gradlew --no-daemon :ram-lab:assembleDebug
+          apk=ram-lab/build/outputs/apk/debug/ram-lab-debug.apk
+          unzip -Z1 "$apk" | grep -Fx lib/armeabi-v7a/libbambi_ram_lab.so
+          unzip -Z1 "$apk" | grep -Fx assets/fixture.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BambiFree-RAM-Test
+          path: ram-lab/build/outputs/apk/debug/ram-lab-debug.apk
+          if-no-files-found: error
