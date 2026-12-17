@@ -269,7 +269,7 @@ $('download-diagnostics').addEventListener('click',async()=>{
     }
     const blob=await response.blob(),url=URL.createObjectURL(blob),link=document.createElement('a');
     link.href=url;link.download='bambi-diagnostics.zip';document.body.append(link);link.click();link.remove();
-    URL.revokeObjectURL(url);message.textContent=t.diagnosticsReady;
+    setTimeout(()=>URL.revokeObjectURL(url),60000);message.textContent=t.diagnosticsReady;
   }catch(error){message.textContent=error.message==='not_ready'?t.diagnosticsMissing:t.diagnosticsFailed}
   finally{button.disabled=false}
 });
