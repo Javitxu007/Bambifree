@@ -255,15 +255,7 @@ jobs:
               if init_marker not in disk_stream:
                   raise SystemExit("Could not find disk stream verified_piece initializer")
               disk_stream = disk_stream.replace(init_marker, init_replacement, 1)
-          old_zero_read = """        if read == 0
-              || (self.current_pos == 0
-                  && !self.first_read_logged
-                  && self.scratch[..read].iter().all(|&byte| byte == 0))
-          {
-              self.request_piece_from_libtorrent(piece);
-              self.schedule_retry(cx, Duration::from_millis(25));
-              return Poll::Pending;
-          }"""
+          import re
           new_zero_read = """        let suspicious_zero_read = read > 0
               && self.scratch[..read].iter().all(|&byte| byte == 0)
               && (read >= 64 * 1024
@@ -284,11 +276,16 @@ jobs:
               self.request_piece_from_libtorrent(piece);
               self.schedule_retry(cx, Duration::from_millis(25));
               return Poll::Pending;
-          }
-          if old_zero_read in disk_stream:
-              disk_stream = disk_stream.replace(old_zero_read, new_zero_read, 1)
-          elif new_zero_read not in disk_stream:
-              raise SystemExit("Could not find disk stream zero-read fallback")
+          }"""
+          disk_stream, replacements = re.subn(
+              r"        if read == 0.*?return Poll::Pending;\n        }",
+              new_zero_read,
+              disk_stream,
+              count=1,
+              flags=re.DOTALL,
+          )
+          if replacements != 1:
+              raise SystemExit("Could not locate disk stream zero-read fallback")
           disk_stream_path.write_text(disk_stream)
 
           server_path = Path("stream-server/server/src/lib.rs")
