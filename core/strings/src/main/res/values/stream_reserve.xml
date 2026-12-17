@@ -1,0 +1,4 @@
+<resources>
+    <string name="stream_reserve_failure">Could not resume after cache cleanup. Check available storage.</string>
+    <string name="stream_reserve_low">Too little space to play the video.</string>
+</resources>

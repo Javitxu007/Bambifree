@@ -75,6 +75,26 @@ class JniStreamingServerController @Inject constructor(
         }
     }
 
+    private fun ownsStream(url: String) =
+        serverBaseUrl?.let { url.startsWith("$it/stream/") } == true
+
+    private fun freeBytes() = StatFs(context.cacheDir.absolutePath).availableBytes
+
+    override suspend fun needsCacheRotation(url: String): Boolean = withContext(Dispatchers.IO) {
+        ownsStream(url) && StreamReserve.low(freeBytes())
+    }
+
+    override suspend fun rotateCache(url: String): String? = startMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val oldBase = serverBaseUrl ?: return@withContext null
+            if (!ownsStream(url)) return@withContext null
+            val path = url.removePrefix(oldBase)
+            stopLocked()
+            if (!StreamReserve.canResume(freeBytes())) return@withContext null
+            startLocked() + path
+        }
+    }
+
     override suspend fun stopServer() = startMutex.withLock {
         withContext(Dispatchers.IO) {
             if (serverBaseUrl != null) stopLocked()
@@ -227,6 +247,7 @@ class JniStreamingServerController @Inject constructor(
     }
 
     private fun startLocked(): String {
+        check(!StreamReserve.low(freeBytes())) { context.getString(com.shieldstream.tv.strings.R.string.stream_reserve_low) }
         // Load lazily so a missing ABI/native library is reported as a playback error,
         // rather than as an uncaught class-initialization failure.
         ensureNativeLibraryLoaded()

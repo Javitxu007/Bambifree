@@ -192,6 +192,7 @@ class PlayerViewModel @Inject constructor(
     private var playbackVisible = true
     private var playerGeneration = 0L
     private var playerCreationJob: Job? = null
+    private var storageJob: Job? = null
     private var earlyPreparationPending: ExoPlayer? = null
     private var trackSelectionToRestore: TrackSelectionParameters? = null
     private var resolvedUrl: String? = null
@@ -635,6 +636,7 @@ class PlayerViewModel @Inject constructor(
         audioSwitchJob?.cancel()
         audioSwitchJob = null
         playerGeneration++
+        storageJob?.cancel()
         playerCreationJob?.cancel()
         playerCreationJob = null
         earlyPreparationPending = null
@@ -677,6 +679,7 @@ class PlayerViewModel @Inject constructor(
 
     private fun launchPlayer(url: String, startPositionMs: Long) {
         if (!playbackVisible) return
+        storageJob?.cancel()
         playerCreationJob?.cancel()
         val generation = ++playerGeneration
         playerCreationJob = viewModelScope.launch { createAndPlay(url, startPositionMs, generation) }
@@ -910,6 +913,60 @@ class PlayerViewModel @Inject constructor(
             player.prepare()
             trace("player_prepared")
         }
+    if (url.startsWith("http://127.0.0.1:") && url.contains("/stream/")) {
+            storageJob = viewModelScope.launch { guardStorage(player, generation, url) }
+        }
+    }
+
+    private suspend fun guardStorage(player: ExoPlayer, generation: Long, initialUrl: String) {
+        var activeUrl = initialUrl
+        var lastRotation: Long? = null
+        fun current() = playbackVisible && generation == playerGeneration &&
+            _player.value === player && resolvedUrl == activeUrl
+        while (current()) {
+            delay(1000)
+            if (!current()) return
+            val low = try {
+                torrentPlaybackRepository.needsCacheRotation(activeUrl)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("PlayerVM", "Storage measurement unavailable", error)
+                continue
+            }
+            if (!current() || !low) continue
+            if (player.playbackState == Player.STATE_ENDED || player.playerError != null) return
+            val position = player.currentPosition.coerceAtLeast(0L)
+            val canContinue = player.isCurrentMediaItemSeekable && position > 0L &&
+                (lastRotation?.let { position >= it + 10_000L } ?: true)
+            resumePositionMs = position
+            torrentPlaybackRepository.recordPlaybackDiagnostic("STORAGE_RESERVE positionMs=$position resume=$canContinue")
+            player.stop()
+            val nextUrl = try {
+                if (canContinue) {
+                    torrentPlaybackRepository.rotateCache(activeUrl)
+                } else {
+                    torrentPlaybackRepository.stopServer()
+                    null
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("PlayerVM", "Cache rotation failed", error)
+                null
+            }
+            if (!current()) return
+            if (nextUrl == null) {
+                sourceFailed(texts.get(StringsR.string.stream_reserve_failure))
+                return
+            }
+            lastRotation = position
+            activeUrl = nextUrl
+            resolvedUrl = nextUrl
+            player.setMediaItem(buildMediaItem(nextUrl), position)
+            player.prepare()
+            torrentPlaybackRepository.recordPlaybackDiagnostic("CACHE_RESUME positionMs=$position")
+        }
     }
 
     /** Aplica una sola vez la pista de audio recordada para esta serie/película. */
@@ -953,6 +1010,7 @@ class PlayerViewModel @Inject constructor(
         playbackVisible = false
         sleepTimerControl.cancel()
         playerGeneration++
+        storageJob?.cancel()
         playerCreationJob?.cancel()
         earlyPreparationPending = null
         saveProgress()

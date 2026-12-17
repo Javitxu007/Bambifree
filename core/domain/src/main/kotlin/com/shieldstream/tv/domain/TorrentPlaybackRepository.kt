@@ -9,6 +9,12 @@ import com.shieldstream.tv.model.StreamSource
 interface TorrentPlaybackRepository {
     suspend fun streamUrl(source: StreamSource): String
 
+    /** Applies only to the current embedded /stream/ endpoint. */
+    suspend fun needsCacheRotation(url: String): Boolean = false
+
+    /** Player must stop reading before calling. Returns the new URL for the same file. */
+    suspend fun rotateCache(url: String): String? = null
+
     /** Stops the embedded torrent engine after its player session has been released. */
     suspend fun stopServer()
 

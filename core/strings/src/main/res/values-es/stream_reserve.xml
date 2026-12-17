@@ -1,0 +1,4 @@
+<resources>
+    <string name="stream_reserve_failure">No se pudo reanudar tras limpiar la caché. Comprueba el espacio disponible.</string>
+    <string name="stream_reserve_low">Queda poco espacio para reproducir el vídeo.</string>
+</resources>
