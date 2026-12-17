@@ -237,6 +237,25 @@ jobs:
               raise SystemExit("Could not find Engine::get_file_with_intent reader call")
           enginefs_path.write_text(enginefs)
 
+          # Direct playback on constrained Android TV devices: let the moving
+          # piece window select data instead of also requesting the entire file.
+          playback = Path("stream-server/enginefs/src/backend/libtorrent/playback.rs")
+          source = playback.read_text()
+          anchor = "let requested_native_priority = if complete {"
+          replacement = """let window_only = matches!(
+                      start.intent,
+                      PlaybackIntent::DirectInitial
+                          | PlaybackIntent::DirectSeek
+                          | PlaybackIntent::DirectSequential
+                          | PlaybackIntent::ContainerMetadata
+                          | PlaybackIntent::InternalProbe
+                          | PlaybackIntent::Background
+                  );
+                  let requested_native_priority = if complete || window_only {"""
+          if source.count(anchor) != 1:
+              raise SystemExit("Unexpected libtorrent playback selection code")
+          playback.write_text(source.replace(anchor, replacement))
+
           # Serve every piece through libtorrent's verified read_piece alert.
           # Direct filesystem reads can expose stale/preallocated bytes even after
           # have_piece() becomes true; a few zero bytes inside an otherwise valid
