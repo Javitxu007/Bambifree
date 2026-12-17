@@ -36,7 +36,10 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - uses: android-actions/setup-android@v3
+      - name: Verify preinstalled Android SDK manager
+        run: |
+          command -v sdkmanager
+          sdkmanager --version
       - name: Install Android SDK
         run: sdkmanager "platforms;android-36" "ndk;29.0.13846066"
       - name: Generate original long test video
