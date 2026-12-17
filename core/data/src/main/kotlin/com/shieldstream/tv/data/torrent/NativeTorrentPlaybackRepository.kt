@@ -7,6 +7,7 @@ import com.shieldstream.tv.domain.TorrentPlaybackRepository
 import com.shieldstream.tv.model.StreamSource
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayOutputStream
+import java.io.BufferedOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -95,10 +96,12 @@ class JniStreamingServerController @Inject constructor(
 
     override suspend fun captureDiagnostics(reason: String): Unit = startMutex.withLock {
         withContext(Dispatchers.IO) {
-            val output = ByteArrayOutputStream()
+            val directory = context.filesDir.resolve("diagnostics")
+            check(directory.exists() || directory.mkdirs()) { "Could not create diagnostics directory." }
+            val archive = directory.resolve("latest-diagnostics.zip")
             val playerLog = synchronized(playbackDiagnostics) { playbackDiagnostics.toList() }
             val baseUrl = serverBaseUrl
-            ZipOutputStream(output).use { zip ->
+            ZipOutputStream(BufferedOutputStream(archive.outputStream())).use { zip ->
                 zip.writeTextEntry(
                     "capture.txt",
                     buildString {
@@ -136,10 +139,6 @@ class JniStreamingServerController @Inject constructor(
                 }
             }
 
-            val directory = context.filesDir.resolve("diagnostics")
-            check(directory.exists() || directory.mkdirs()) { "Could not create diagnostics directory." }
-            val archive = directory.resolve("latest-diagnostics.zip")
-            archive.writeBytes(output.toByteArray())
             Log.i(TAG, "Saved playback diagnostics archive (${archive.length()} bytes)")
             Unit
         }
@@ -157,11 +156,22 @@ class JniStreamingServerController @Inject constructor(
         connection.readTimeout = 8_000
         return try {
             if (connection.responseCode !in 200..299) return null
-            val bytes = connection.inputStream.use { it.readBytes() }
-            if (bytes.size > MAX_DIAGNOSTIC_RESPONSE_BYTES) {
+            if (connection.contentLengthLong > MAX_DIAGNOSTIC_RESPONSE_BYTES) {
                 throw IOException("Diagnostic response exceeded the size limit.")
             }
-            bytes
+            val output = ByteArrayOutputStream()
+            connection.inputStream.use { input ->
+                val buffer = ByteArray(8 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (output.size() + count > MAX_DIAGNOSTIC_RESPONSE_BYTES) {
+                        throw IOException("Diagnostic response exceeded the size limit.")
+                    }
+                    output.write(buffer, 0, count)
+                }
+            }
+            output.toByteArray()
         } finally {
             connection.disconnect()
         }
@@ -259,8 +269,8 @@ class JniStreamingServerController @Inject constructor(
     private companion object {
         const val TAG = "BambiTorrent"
         const val MAX_PLAYER_LOG_LINES = 300
-        const val MAX_DIAGNOSTIC_RESPONSE_BYTES = 32 * 1024 * 1024
-        const val MAX_DIAGNOSTIC_ARCHIVE_BYTES = 64L * 1024 * 1024
+        const val MAX_DIAGNOSTIC_RESPONSE_BYTES = 8 * 1024 * 1024
+        const val MAX_DIAGNOSTIC_ARCHIVE_BYTES = 16L * 1024 * 1024
         val INFO_HASH = Regex("(?i)^[a-f0-9]{40}$")
         val NATIVE_LOCK = Any()
         @Volatile var nativeLibraryLoaded = false
