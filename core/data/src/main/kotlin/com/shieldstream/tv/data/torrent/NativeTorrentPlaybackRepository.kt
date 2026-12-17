@@ -3,6 +3,7 @@ package com.stremio.mobile.server
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import android.os.StatFs
 import android.util.Log
 import com.shieldstream.tv.domain.TorrentPlaybackRepository
 import com.shieldstream.tv.model.StreamSource
@@ -105,6 +106,7 @@ class JniStreamingServerController @Inject constructor(
             val memoryInfo = ActivityManager.MemoryInfo()
             (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(memoryInfo)
             val runtime = Runtime.getRuntime()
+            val storageSnapshot = readStorageSnapshot()
             ZipOutputStream(BufferedOutputStream(archive.outputStream())).use { zip ->
                 zip.writeTextEntry(
                     "capture.txt",
@@ -123,6 +125,7 @@ class JniStreamingServerController @Inject constructor(
                         appendLine("appJavaHeapAllocatedBytes=${runtime.totalMemory()}")
                         appendLine("appJavaHeapMaxBytes=${runtime.maxMemory()}")
                         appendLine("nativeServerRunning=${baseUrl != null}")
+                        appendLine(storageSnapshot)
                     },
                 )
                 zip.writeTextEntry("playback-events.log", playerLog.joinToString("\n"))
@@ -198,6 +201,13 @@ class JniStreamingServerController @Inject constructor(
         closeEntry()
     }
 
+    // StatFs measures the entire volume that contains the app cache, including
+    // space consumed by files that the server's own cache counters may omit.
+    private fun readStorageSnapshot(): String = runCatching {
+        val stats = StatFs(context.cacheDir.absolutePath)
+        "cacheVolumeAvailableBytes=${stats.availableBytes} cacheVolumeTotalBytes=${stats.totalBytes}"
+    }.getOrElse { "cacheVolumeStorageUnavailable=${it.javaClass.simpleName}" }
+
     private suspend fun ensureServer(): String = startMutex.withLock {
         serverBaseUrl?.takeIf { isReachable(it) }?.let { return it }
 
@@ -209,6 +219,7 @@ class JniStreamingServerController @Inject constructor(
             val configDir = context.filesDir.resolve("stream-server").absolutePath
             val cacheDir = context.cacheDir.resolve("stream-server").absolutePath
             Log.i(TAG, "Starting torrent server; SDK=${Build.VERSION.SDK_INT}, ABIs=${Build.SUPPORTED_ABIS.joinToString()}")
+            recordPlaybackDiagnostic("SERVER_START_BEFORE ${readStorageSnapshot()}")
             val baseUrl = try {
                 startServerNative(context.applicationContext, configDir, cacheDir, 0)
             } catch (error: LinkageError) {
@@ -221,6 +232,7 @@ class JniStreamingServerController @Inject constructor(
             }
             Log.i(TAG, "Embedded torrent server heartbeat OK")
             serverBaseUrl = baseUrl.trimEnd('/')
+            recordPlaybackDiagnostic("SERVER_START_AFTER ${readStorageSnapshot()}")
             serverBaseUrl!!
         }
     }
