@@ -1,5 +1,6 @@
 package com.stremio.mobile.server
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.util.Log
@@ -101,6 +102,9 @@ class JniStreamingServerController @Inject constructor(
             val archive = directory.resolve("latest-diagnostics.zip")
             val playerLog = synchronized(playbackDiagnostics) { playbackDiagnostics.toList() }
             val baseUrl = serverBaseUrl
+            val memoryInfo = ActivityManager.MemoryInfo()
+            (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(memoryInfo)
+            val runtime = Runtime.getRuntime()
             ZipOutputStream(BufferedOutputStream(archive.outputStream())).use { zip ->
                 zip.writeTextEntry(
                     "capture.txt",
@@ -111,6 +115,13 @@ class JniStreamingServerController @Inject constructor(
                         appendLine("device=${Build.MANUFACTURER} ${Build.MODEL}")
                         appendLine("sdk=${Build.VERSION.SDK_INT}")
                         appendLine("abis=${Build.SUPPORTED_ABIS.joinToString()}")
+                        appendLine("deviceTotalMemoryBytes=${memoryInfo.totalMem}")
+                        appendLine("deviceAvailableMemoryBytes=${memoryInfo.availMem}")
+                        appendLine("deviceMemoryThresholdBytes=${memoryInfo.threshold}")
+                        appendLine("deviceLowMemory=${memoryInfo.lowMemory}")
+                        appendLine("appJavaHeapUsedBytes=${runtime.totalMemory() - runtime.freeMemory()}")
+                        appendLine("appJavaHeapAllocatedBytes=${runtime.totalMemory()}")
+                        appendLine("appJavaHeapMaxBytes=${runtime.maxMemory()}")
                         appendLine("nativeServerRunning=${baseUrl != null}")
                     },
                 )
