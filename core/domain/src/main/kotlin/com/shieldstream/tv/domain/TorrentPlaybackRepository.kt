@@ -11,4 +11,13 @@ interface TorrentPlaybackRepository {
 
     /** Stops the embedded torrent engine after its player session has been released. */
     suspend fun stopServer()
+
+    /** Adds a redacted player event to the bounded in-memory diagnostic log. */
+    fun recordPlaybackDiagnostic(message: String) = Unit
+
+    /** Captures native server diagnostics before the player/server is stopped. */
+    suspend fun captureDiagnostics(reason: String) = Unit
+
+    /** Returns the most recently captured diagnostic archive, if one is available. */
+    suspend fun diagnosticsArchive(): ByteArray? = null
 }
