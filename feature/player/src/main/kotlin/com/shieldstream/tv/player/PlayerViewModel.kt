@@ -758,16 +758,14 @@ class PlayerViewModel @Inject constructor(
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_BUFFERING) {
                         diagnostics.onBuffering(player.currentPosition)
-                        Log.i(
-                            "PlaybackDiag",
-                            "state=BUFFERING positionMs=${player.currentPosition} bufferedPositionMs=${player.bufferedPosition} bufferedDurationMs=${player.totalBufferedDuration} isLoading=${player.isLoading} isPlaying=${player.isPlaying} uri=${player.currentMediaItem?.localConfiguration?.uri}",
-                        )
+                        val message = "state=BUFFERING positionMs=${player.currentPosition} bufferedPositionMs=${player.bufferedPosition} bufferedDurationMs=${player.totalBufferedDuration} isLoading=${player.isLoading} isPlaying=${player.isPlaying} uri=${player.currentMediaItem?.localConfiguration?.uri}"
+                        Log.i("PlaybackDiag", message)
+                        torrentPlaybackRepository.recordPlaybackDiagnostic(message)
                     }
                     if (playbackState == Player.STATE_READY) {
-                        Log.i(
-                            "PlaybackDiag",
-                            "state=READY positionMs=${player.currentPosition} bufferedPositionMs=${player.bufferedPosition} bufferedDurationMs=${player.totalBufferedDuration} isLoading=${player.isLoading} uri=${player.currentMediaItem?.localConfiguration?.uri}",
-                        )
+                        val message = "state=READY positionMs=${player.currentPosition} bufferedPositionMs=${player.bufferedPosition} bufferedDurationMs=${player.totalBufferedDuration} isLoading=${player.isLoading} uri=${player.currentMediaItem?.localConfiguration?.uri}"
+                        Log.i("PlaybackDiag", message)
+                        torrentPlaybackRepository.recordPlaybackDiagnostic(message)
                         diagnostics.onReady(player.currentPosition)
                         updateVideoInfo()
                         subtitleCoordinator.onPlayerReady(player, player.currentTracks)
@@ -811,18 +809,21 @@ class PlayerViewModel @Inject constructor(
                         }
                     }.joinToString(" <- ")
                     val playbackSnapshot = "positionMs=${player.currentPosition} bufferedPositionMs=${player.bufferedPosition} bufferedDurationMs=${player.totalBufferedDuration} playbackState=${player.playbackState} isLoading=${player.isLoading} isPlaying=${player.isPlaying} uri=${player.currentMediaItem?.localConfiguration?.uri}"
-                    if (httpError != null) {
-                        Log.e(
-                            "PlaybackDiag",
-                            "HTTP response=${httpError.responseCode} message=${httpError.responseMessage} body=$httpErrorBody $playbackSnapshot causes=$causeChain",
-                            error,
-                        )
+                    val diagnosticMessage = if (httpError != null) {
+                        "HTTP response=${httpError.responseCode} message=${httpError.responseMessage} body=$httpErrorBody $playbackSnapshot causes=$causeChain"
                     } else {
-                        Log.e(
-                            "PlaybackDiag",
-                            "errorCode=${error.errorCode} name=${error.errorCodeName} $playbackSnapshot causes=$causeChain",
-                            error,
-                        )
+                        "errorCode=${error.errorCode} name=${error.errorCodeName} $playbackSnapshot causes=$causeChain"
+                    }
+                    Log.e("PlaybackDiag", diagnosticMessage, error)
+                    torrentPlaybackRepository.recordPlaybackDiagnostic(diagnosticMessage)
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            torrentPlaybackRepository.captureDiagnostics(
+                                "Playback failure: ${error.errorCodeName}; $failureReason",
+                            )
+                        }.onFailure { captureError ->
+                            Log.w("PlaybackDiag", "Could not capture diagnostics", captureError)
+                        }
                     }
                     saveProgress()
                     val sourceError = error.errorCode in
