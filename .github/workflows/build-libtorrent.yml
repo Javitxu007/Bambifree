@@ -237,6 +237,60 @@ jobs:
               raise SystemExit("Could not find Engine::get_file_with_intent reader call")
           enginefs_path.write_text(enginefs)
 
+          # In disk-backed mode libtorrent can report a piece as verified while its
+          # write cache still exposes preallocated zeroes to direct filesystem reads.
+          # Flush once for a suspicious empty/zero-filled read, then retry without
+          # changing ExoPlayer buffering or torrent piece priorities.
+          disk_stream_path = Path("stream-server/enginefs/src/backend/libtorrent/disk_stream.rs")
+          disk_stream = disk_stream_path.read_text()
+          field_marker = "    verified_piece: Option<i32>,"
+          field_replacement = field_marker + chr(10) + "    last_cache_flush_piece: Option<i32>,"
+          if "last_cache_flush_piece: Option<i32>" not in disk_stream:
+              if field_marker not in disk_stream:
+                  raise SystemExit("Could not find disk stream verified_piece field")
+              disk_stream = disk_stream.replace(field_marker, field_replacement, 1)
+          init_marker = "            verified_piece: None,"
+          init_replacement = init_marker + chr(10) + "            last_cache_flush_piece: None,"
+          if "last_cache_flush_piece: None" not in disk_stream:
+              if init_marker not in disk_stream:
+                  raise SystemExit("Could not find disk stream verified_piece initializer")
+              disk_stream = disk_stream.replace(init_marker, init_replacement, 1)
+          old_zero_read = """        if read == 0
+                      || (self.current_pos == 0
+                          && !self.first_read_logged
+                          && self.scratch[..read].iter().all(|&byte| byte == 0))
+                  {
+                      self.request_piece_from_libtorrent(piece);
+                      self.schedule_retry(cx, Duration::from_millis(25));
+                      return Poll::Pending;
+                  }"""
+          new_zero_read = """        let suspicious_zero_read = read > 0
+                      && self.scratch[..read].iter().all(|&byte| byte == 0)
+                      && (read >= 64 * 1024
+                          || (self.current_pos == 0 && !self.first_read_logged));
+                  if read == 0 || suspicious_zero_read {
+                      if self.last_cache_flush_piece != Some(piece) {
+                          self.handle.flush_cache();
+                          self.last_cache_flush_piece = Some(piece);
+                          tracing::warn!(
+                              info_hash = %self.info_hash,
+                              file_idx = self.file_idx,
+                              piece,
+                              read,
+                              current_pos = self.current_pos,
+                              "flushed libtorrent disk cache after an empty or zero-filled verified-piece read"
+                          );
+                      }
+                      self.request_piece_from_libtorrent(piece);
+                      self.schedule_retry(cx, Duration::from_millis(25));
+                      return Poll::Pending;
+                  }"""
+          if old_zero_read in disk_stream:
+              disk_stream = disk_stream.replace(old_zero_read, new_zero_read, 1)
+          elif new_zero_read not in disk_stream:
+              raise SystemExit("Could not find disk stream zero-read fallback")
+          disk_stream_path.write_text(disk_stream)
+
           server_path = Path("stream-server/server/src/lib.rs")
           server = server_path.read_text()
           import_anchor = "use enginefs::EngineFS;"
