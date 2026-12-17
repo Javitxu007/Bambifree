@@ -93,7 +93,7 @@ class JniStreamingServerController @Inject constructor(
         }
     }
 
-    override suspend fun captureDiagnostics(reason: String) = startMutex.withLock {
+    override suspend fun captureDiagnostics(reason: String): Unit = startMutex.withLock {
         withContext(Dispatchers.IO) {
             val output = ByteArrayOutputStream()
             val playerLog = synchronized(playbackDiagnostics) { playbackDiagnostics.toList() }
@@ -141,12 +141,13 @@ class JniStreamingServerController @Inject constructor(
             val archive = directory.resolve("latest-diagnostics.zip")
             archive.writeBytes(output.toByteArray())
             Log.i(TAG, "Saved playback diagnostics archive (${archive.length()} bytes)")
+            Unit
         }
     }
 
     override suspend fun diagnosticsArchive(): ByteArray? = withContext(Dispatchers.IO) {
         context.filesDir.resolve("diagnostics/latest-diagnostics.zip")
-            .takeIf { it.isFile && it.length() in 1..MAX_DIAGNOSTIC_ARCHIVE_BYTES }
+            .takeIf { it.isFile && it.length() in 1L..MAX_DIAGNOSTIC_ARCHIVE_BYTES }
             ?.readBytes()
     }
 
