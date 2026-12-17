@@ -167,7 +167,7 @@ class JniStreamingServerController @Inject constructor(
         connection.readTimeout = 8_000
         return try {
             if (connection.responseCode !in 200..299) return null
-            if (connection.contentLengthLong > MAX_DIAGNOSTIC_RESPONSE_BYTES) {
+            if (connection.contentLength > MAX_DIAGNOSTIC_RESPONSE_BYTES) {
                 throw IOException("Diagnostic response exceeded the size limit.")
             }
             val output = ByteArrayOutputStream()
