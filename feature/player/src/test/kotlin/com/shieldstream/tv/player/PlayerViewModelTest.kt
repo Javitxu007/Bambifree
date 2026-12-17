@@ -35,6 +35,7 @@ import com.shieldstream.tv.model.SubtitleAppearance
 import com.shieldstream.tv.model.SubtitleColor
 import com.shieldstream.tv.model.SubtitlePreference
 import com.shieldstream.tv.strings.Texts
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -46,6 +47,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import org.junit.rules.TestWatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -115,6 +117,34 @@ class PlayerViewModelTest {
             verify(exactly = 1) { player.setMediaItem(any(), 33_768L) }
         } finally {
             viewModel.onStop()
+        }
+    }
+
+    @Test
+    fun `returning after local shutdown requests a fresh port and keeps position`() = runBlocking {
+        val players = FakePlayers(Tracks.EMPTY)
+        val repository = mockk<TorrentPlaybackRepository>(relaxed = true)
+        val stopped = CompletableDeferred<Unit>()
+        coEvery { repository.stopServer() } coAnswers {
+            stopped.complete(Unit)
+            Unit
+        }
+        val fresh = "http://127.0.0.1:39002/stream/" + "a".repeat(40) + "/0"
+        coEvery { repository.streamUrl(any()) } returns fresh
+        val vm = fixture(players, flowOf(40), SubtitlePreference.OFF,
+            readyUrl = fresh.replace("39002", "39001"), repository = repository).viewModel
+        vm.start()
+        yield()
+        every { players.player(0).currentPosition } returns 33_768L
+        vm.onStop()
+        kotlinx.coroutines.withTimeout(5000L) { stopped.await() }
+        vm.onStart()
+        try {
+            val resumed = kotlinx.coroutines.withTimeout(5000L) { vm.player.first { it != null } }!!
+            coVerify(exactly = 1) { repository.streamUrl(any()) }
+            verify { resumed.setMediaItem(match { it.localConfiguration?.uri.toString() == fresh }, 33_768L) }
+        } finally {
+            vm.onStop()
         }
     }
 
@@ -278,6 +308,8 @@ class PlayerViewModelTest {
         bufferSecondsFlow: Flow<Int>,
         subtitlePreference: SubtitlePreference,
         next: NextEpisode? = null,
+        readyUrl: String = "https://example.test/video",
+        repository: TorrentPlaybackRepository = mockk(relaxed = true),
     ): Fixture {
         val policy = PlaybackPolicy.automatic(512L * 1024 * 1024)
         val media3Factory = mockk<Media3Factory>()
@@ -289,7 +321,7 @@ class PlayerViewModelTest {
         }
         val resolve = mockk<ResolveStreamUseCase>()
         every { resolve.invoke(any<StreamSource>()) } returns flowOf<ResolveState>(
-            ResolveState.Ready("https://example.test/video"),
+            ResolveState.Ready(readyUrl),
         )
         val settings = mockk<SettingsRepository>(relaxed = true) {
             every { deviceOptimization } returns flowOf(DeviceOptimization.CUSTOM)
@@ -325,7 +357,7 @@ class PlayerViewModelTest {
         val holder = SelectedContentHolder().apply {
             selectItem(item)
             playQueue(
-                sources = listOf(source()),
+                sources = listOf(if (readyUrl.startsWith("http://127.0.0.1:")) source().copy(infoHash = "a".repeat(40)) else source()),
                 label = "Movie",
                 progressKey = "movie:1",
                 media = PlaybackMedia(MediaType.MOVIE, "tt1", "Movie", "Movie", 2020),
@@ -348,7 +380,7 @@ class PlayerViewModelTest {
                 watchProgress = watchProgress,
                 subtitles = mockk<SubtitleRepository>(relaxed = true),
                 trakt = mockk<TraktRepository>(relaxed = true),
-                torrentPlaybackRepository = mockk<TorrentPlaybackRepository>(relaxed = true),
+                torrentPlaybackRepository = repository,
                 skipSegmentsRepository = mockk<SkipSegmentsRepository>(relaxed = true),
                 trackMemory = mockk(relaxed = true),
                 texts = mockk<Texts>(relaxed = true),

@@ -196,6 +196,8 @@ class PlayerViewModel @Inject constructor(
     private var earlyPreparationPending: ExoPlayer? = null
     private var trackSelectionToRestore: TrackSelectionParameters? = null
     private var resolvedUrl: String? = null
+    private var embeddedSource: com.shieldstream.tv.model.StreamSource? = null
+    private var shutdownJob: Job? = null
     private var playingFileName: String? = null
     private var currentSourceId: String? = null
     private var resumePositionMs = 0L
@@ -286,6 +288,10 @@ class PlayerViewModel @Inject constructor(
     private fun onSourceReady(event: SourceResolutionEvent.Ready) {
         trace("source_resolved", "attempt=${event.index + 1}")
         resolvedUrl = event.url
+        embeddedSource = event.source.takeIf {
+            event.url.startsWith("http://127.0.0.1:") && event.url.contains("/stream/") &&
+                it.infoHash.matches(Regex("[a-fA-F0-9]{40}"))
+        }
         subtitleCoordinator.onNewSource()
         val source = event.source
         Log.i("PlayerVM", "Fuente ${event.index + 1}/${queueSnapshot.size}: ${(source.fileName ?: source.title).take(120)}")
@@ -651,7 +657,9 @@ class PlayerViewModel @Inject constructor(
         _videoInfo.value = null
         // The native stream-server exposes a real shutdown JNI entry point. Stop it only
         // after ExoPlayer has released the HTTP stream, and never block the UI thread.
-        viewModelScope.launch(Dispatchers.IO) {
+        val previousShutdown = shutdownJob
+        shutdownJob = viewModelScope.launch(Dispatchers.IO) {
+            previousShutdown?.join()
             runCatching { torrentPlaybackRepository.stopServer() }
                 .onFailure { Log.w("PlayerVM", "No se pudo cerrar el motor torrent", it) }
         }
@@ -661,7 +669,7 @@ class PlayerViewModel @Inject constructor(
         playbackVisible = true
         if (_player.value != null || playerCreationJob?.isActive == true) return
         val url = resolvedUrl ?: return
-        launchPlayer(url, resumePositionMs)
+        launchPlayer(url, resumePositionMs, refreshLocal = true)
         // Recreate the session-scoped polling jobs after returning from the background.
         startProgressSaver()
         startSegmentsWatcher()
@@ -677,12 +685,33 @@ class PlayerViewModel @Inject constructor(
         player.playWhenReady = !spanishOnly || sourceFailover.spanishChecked
     }
 
-    private fun launchPlayer(url: String, startPositionMs: Long) {
+    private fun launchPlayer(url: String, startPositionMs: Long, refreshLocal: Boolean = false) {
         if (!playbackVisible) return
         storageJob?.cancel()
         playerCreationJob?.cancel()
         val generation = ++playerGeneration
-        playerCreationJob = viewModelScope.launch { createAndPlay(url, startPositionMs, generation) }
+        val local = embeddedSource.takeIf { refreshLocal }
+        playerCreationJob = viewModelScope.launch {
+            // A stopped JNI server releases its ephemeral port. Never reopen the old URL.
+            val endpoint = if (local != null) {
+                shutdownJob?.join()
+                if (!playbackVisible || generation != playerGeneration) return@launch
+                try {
+                    torrentPlaybackRepository.streamUrl(local)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (playbackVisible && generation == playerGeneration) {
+                        sourceFailed(texts.get(StringsR.string.player_playback_stopped,
+                            error.message ?: error.javaClass.simpleName))
+                    }
+                    return@launch
+                }
+            } else url
+            if (!playbackVisible || generation != playerGeneration) return@launch
+            resolvedUrl = endpoint
+            createAndPlay(endpoint, startPositionMs, generation)
+        }
     }
 
     private suspend fun createAndPlay(url: String, startPositionMs: Long, generation: Long) {
