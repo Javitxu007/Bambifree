@@ -6,9 +6,13 @@ import android.util.Log
 import com.shieldstream.tv.domain.TorrentPlaybackRepository
 import com.shieldstream.tv.model.StreamSource
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import java.net.URLEncoder
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -32,6 +36,8 @@ class JniStreamingServerController @Inject constructor(
 
     @Volatile
     private var serverBaseUrl: String? = null
+
+    private val playbackDiagnostics = ArrayDeque<String>()
 
     override suspend fun streamUrl(source: StreamSource): String {
         check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -75,6 +81,99 @@ class JniStreamingServerController @Inject constructor(
                 serverBaseUrl = null
             }
         }
+    }
+
+    override fun recordPlaybackDiagnostic(message: String) {
+        val safeMessage = message
+            .replace(Regex("(?i)(https?://[^\\s?]+)\\?[^\\s]+")) { "${it.groupValues[1]}?<redacted>" }
+            .replace(Regex("(?i)magnet:\\?[^\\s]+"), "magnet:?<redacted>")
+        synchronized(playbackDiagnostics) {
+            playbackDiagnostics.addLast("${System.currentTimeMillis()} $safeMessage")
+            while (playbackDiagnostics.size > MAX_PLAYER_LOG_LINES) playbackDiagnostics.removeFirst()
+        }
+    }
+
+    override suspend fun captureDiagnostics(reason: String) = startMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val output = ByteArrayOutputStream()
+            val playerLog = synchronized(playbackDiagnostics) { playbackDiagnostics.toList() }
+            val baseUrl = serverBaseUrl
+            ZipOutputStream(output).use { zip ->
+                zip.writeTextEntry(
+                    "capture.txt",
+                    buildString {
+                        appendLine("Bambi playback diagnostics")
+                        appendLine("capturedAtEpochMs=${System.currentTimeMillis()}")
+                        appendLine("reason=$reason")
+                        appendLine("device=${Build.MANUFACTURER} ${Build.MODEL}")
+                        appendLine("sdk=${Build.VERSION.SDK_INT}")
+                        appendLine("abis=${Build.SUPPORTED_ABIS.joinToString()}")
+                        appendLine("nativeServerRunning=${baseUrl != null}")
+                    },
+                )
+                zip.writeTextEntry("playback-events.log", playerLog.joinToString("\n"))
+                if (baseUrl != null) {
+                    val endpoints = listOf(
+                        "memory.json" to "/diagnostics/memory",
+                        "streams.json" to "/diagnostics/streams",
+                        "current-log.json" to "/diagnostics/logs/current?format=json&lines=500",
+                        "stream-server-export.zip" to "/diagnostics/export",
+                    )
+                    endpoints.forEach { (name, path) ->
+                        try {
+                            val bytes = fetchDiagnostic("$baseUrl$path")
+                            if (bytes != null) zip.writeBytesEntry(name, bytes)
+                            else zip.writeTextEntry("$name.unavailable.txt", "Endpoint returned no data.")
+                        } catch (error: Exception) {
+                            zip.writeTextEntry("$name.error.txt", "${error.javaClass.simpleName}: ${error.message}")
+                        }
+                    }
+                } else {
+                    zip.writeTextEntry(
+                        "native-server-unavailable.txt",
+                        "The embedded torrent server was not running when the diagnostic capture started.",
+                    )
+                }
+            }
+
+            val directory = context.filesDir.resolve("diagnostics")
+            check(directory.exists() || directory.mkdirs()) { "Could not create diagnostics directory." }
+            val archive = directory.resolve("latest-diagnostics.zip")
+            archive.writeBytes(output.toByteArray())
+            Log.i(TAG, "Saved playback diagnostics archive (${archive.length()} bytes)")
+        }
+    }
+
+    override suspend fun diagnosticsArchive(): ByteArray? = withContext(Dispatchers.IO) {
+        context.filesDir.resolve("diagnostics/latest-diagnostics.zip")
+            .takeIf { it.isFile && it.length() in 1..MAX_DIAGNOSTIC_ARCHIVE_BYTES }
+            ?.readBytes()
+    }
+
+    private fun fetchDiagnostic(url: String): ByteArray? {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 3_000
+        connection.readTimeout = 8_000
+        return try {
+            if (connection.responseCode !in 200..299) return null
+            val bytes = connection.inputStream.use { it.readBytes() }
+            if (bytes.size > MAX_DIAGNOSTIC_RESPONSE_BYTES) {
+                throw IOException("Diagnostic response exceeded the size limit.")
+            }
+            bytes
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun ZipOutputStream.writeTextEntry(name: String, value: String) {
+        writeBytesEntry(name, value.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun ZipOutputStream.writeBytesEntry(name: String, value: ByteArray) {
+        putNextEntry(ZipEntry(name))
+        write(value)
+        closeEntry()
     }
 
     private suspend fun ensureServer(): String = startMutex.withLock {
@@ -158,6 +257,9 @@ class JniStreamingServerController @Inject constructor(
 
     private companion object {
         const val TAG = "BambiTorrent"
+        const val MAX_PLAYER_LOG_LINES = 300
+        const val MAX_DIAGNOSTIC_RESPONSE_BYTES = 32 * 1024 * 1024
+        const val MAX_DIAGNOSTIC_ARCHIVE_BYTES = 64L * 1024 * 1024
         val INFO_HASH = Regex("(?i)^[a-f0-9]{40}$")
         val NATIVE_LOCK = Any()
         @Volatile var nativeLibraryLoaded = false
