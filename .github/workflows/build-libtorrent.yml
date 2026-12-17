@@ -237,55 +237,41 @@ jobs:
               raise SystemExit("Could not find Engine::get_file_with_intent reader call")
           enginefs_path.write_text(enginefs)
 
-          # In disk-backed mode libtorrent can report a piece as verified while its
-          # write cache still exposes preallocated zeroes to direct filesystem reads.
-          # Flush once for a suspicious empty/zero-filled read, then retry without
-          # changing ExoPlayer buffering or torrent piece priorities.
+          # Serve every piece through libtorrent's verified read_piece alert.
+          # Direct filesystem reads can expose stale/preallocated bytes even after
+          # have_piece() becomes true; a few zero bytes inside an otherwise valid
+          # 256 KiB read are enough to corrupt an MKV EBML element.
           disk_stream_path = Path("stream-server/enginefs/src/backend/libtorrent/disk_stream.rs")
           disk_stream = disk_stream_path.read_text()
-          field_marker = "    verified_piece: Option<i32>,"
-          field_replacement = field_marker + chr(10) + "    last_cache_flush_piece: Option<i32>,"
-          if "last_cache_flush_piece: Option<i32>" not in disk_stream:
-              if field_marker not in disk_stream:
-                  raise SystemExit("Could not find disk stream verified_piece field")
-              disk_stream = disk_stream.replace(field_marker, field_replacement, 1)
-          init_marker = "            verified_piece: None,"
-          init_replacement = init_marker + chr(10) + "            last_cache_flush_piece: None,"
-          if "last_cache_flush_piece: None" not in disk_stream:
-              if init_marker not in disk_stream:
-                  raise SystemExit("Could not find disk stream verified_piece initializer")
-              disk_stream = disk_stream.replace(init_marker, init_replacement, 1)
-          import re
-          new_zero_read = """        let suspicious_zero_read = read > 0
-              && self.scratch[..read].iter().all(|&byte| byte == 0)
-              && (read >= 64 * 1024
-                  || (self.current_pos == 0 && !self.first_read_logged));
-          if read == 0 || suspicious_zero_read {
-              if self.last_cache_flush_piece != Some(piece) {
-                  self.handle.flush_cache();
-                  self.last_cache_flush_piece = Some(piece);
-                  tracing::warn!(
-                      info_hash = %self.info_hash,
-                      file_idx = self.file_idx,
-                      piece,
-                      read,
-                      current_pos = self.current_pos,
-                      "flushed libtorrent disk cache after an empty or zero-filled verified-piece read"
-                  );
-              }
-              self.request_piece_from_libtorrent(piece);
-              self.schedule_retry(cx, Duration::from_millis(25));
-              return Poll::Pending;
-          }"""
-          disk_stream, replacements = re.subn(
-              r"        if read == 0.*?return Poll::Pending;\n        }",
-              new_zero_read,
-              disk_stream,
-              count=1,
-              flags=re.DOTALL,
-          )
-          if replacements != 1:
-              raise SystemExit("Could not locate disk stream zero-read fallback")
+          async_read_marker = "impl tokio::io::AsyncRead for LibtorrentDiskFileStream {"
+          read_start_marker = "        if self.verified_piece != Some(piece) && !self.handle.have_piece(piece) {"
+          impl_start = disk_stream.find(async_read_marker)
+          read_start = disk_stream.find(read_start_marker, impl_start)
+          read_end = disk_stream.find("\\n    }\\n}", read_start)
+          if impl_start < 0 or read_start < 0 or read_end < 0:
+              raise SystemExit("Could not locate disk-backed AsyncRead body for verified-piece broker")
+          broker_read = """        self.request_piece_from_libtorrent(piece);
+          if let Err(error) = self.poll_piece_broker(cx, piece) {
+              return Poll::Ready(Err(error));
+          }
+          if self.serve_broker_piece(piece, buf) {
+              return Poll::Ready(Ok(()));
+          }
+          self.wait_for_piece(piece, cx)
+          """
+          disk_stream = disk_stream[:read_start] + broker_read + disk_stream[read_end:]
+          # Keep the broker request alive while a peer is supplying the piece.
+          # Two seconds caused needless cancel/retry cycles on slower swarms.
+          old_piece_timeout = """                    Duration::from_secs(2),
+                  )
+                  .await"""
+          new_piece_timeout = """                    Duration::from_secs(15),
+                  )
+                  .await"""
+          if old_piece_timeout in disk_stream:
+              disk_stream = disk_stream.replace(old_piece_timeout, new_piece_timeout, 1)
+          elif new_piece_timeout not in disk_stream:
+              raise SystemExit("Could not locate libtorrent read_piece timeout")
           disk_stream_path.write_text(disk_stream)
 
           server_path = Path("stream-server/server/src/lib.rs")
