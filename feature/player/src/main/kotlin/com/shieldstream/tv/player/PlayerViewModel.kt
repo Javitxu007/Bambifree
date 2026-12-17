@@ -955,8 +955,14 @@ class PlayerViewModel @Inject constructor(
         while (current()) {
             delay(1000)
             if (!current()) return
+            fun readyToResume(): Boolean {
+                val position = player.currentPosition
+                return player.isCurrentMediaItemSeekable && player.playbackState == Player.STATE_READY &&
+                    position >= (lastRotation ?: 0L) + 10_000L
+            }
+            val resumable = readyToResume()
             val low = try {
-                torrentPlaybackRepository.needsCacheRotation(activeUrl)
+                torrentPlaybackRepository.needsCacheRotation(activeUrl, resumable)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -966,8 +972,9 @@ class PlayerViewModel @Inject constructor(
             if (!current() || !low) continue
             if (player.playbackState == Player.STATE_ENDED || player.playerError != null) return
             val position = player.currentPosition.coerceAtLeast(0L)
-            val canContinue = player.isCurrentMediaItemSeekable && position > 0L &&
-                (lastRotation?.let { position >= it + 10_000L } ?: true)
+            val canContinue = readyToResume()
+            // State changed during the IO sample. Reevaluate against the correct threshold.
+            if (canContinue != resumable) continue
             resumePositionMs = position
             torrentPlaybackRepository.recordPlaybackDiagnostic("STORAGE_RESERVE positionMs=$position resume=$canContinue")
             player.stop()
@@ -986,7 +993,7 @@ class PlayerViewModel @Inject constructor(
             }
             if (!current()) return
             if (nextUrl == null) {
-                sourceFailed(texts.get(StringsR.string.stream_reserve_failure))
+                sourceFailed(texts.get(if (canContinue) StringsR.string.stream_reserve_failure else StringsR.string.stream_reserve_low))
                 return
             }
             lastRotation = position

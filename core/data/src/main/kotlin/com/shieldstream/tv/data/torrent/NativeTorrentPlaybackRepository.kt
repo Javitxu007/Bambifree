@@ -80,8 +80,12 @@ class JniStreamingServerController @Inject constructor(
 
     private fun freeBytes() = StatFs(context.cacheDir.absolutePath).availableBytes
 
-    override suspend fun needsCacheRotation(url: String): Boolean = withContext(Dispatchers.IO) {
-        ownsStream(url) && StreamReserve.low(freeBytes())
+    override suspend fun needsCacheRotation(url: String, canResume: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (!ownsStream(url)) return@withContext false
+        val available = freeBytes()
+        val act = StreamReserve.shouldAct(available, canResume)
+        if (act) recordPlaybackDiagnostic("STORAGE_TRIGGER availableBytes=$available canResume=$canResume")
+        act
     }
 
     override suspend fun rotateCache(url: String): String? = startMutex.withLock {

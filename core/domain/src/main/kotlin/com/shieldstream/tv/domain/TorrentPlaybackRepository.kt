@@ -10,7 +10,7 @@ interface TorrentPlaybackRepository {
     suspend fun streamUrl(source: StreamSource): String
 
     /** Applies only to the current embedded /stream/ endpoint. */
-    suspend fun needsCacheRotation(url: String): Boolean = false
+    suspend fun needsCacheRotation(url: String, canResume: Boolean = true): Boolean = false
 
     /** Player must stop reading before calling. Returns the new URL for the same file. */
     suspend fun rotateCache(url: String): String? = null
