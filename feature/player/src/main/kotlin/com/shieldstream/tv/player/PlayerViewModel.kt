@@ -758,8 +758,16 @@ class PlayerViewModel @Inject constructor(
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_BUFFERING) {
                         diagnostics.onBuffering(player.currentPosition)
+                        Log.i(
+                            "PlaybackDiag",
+                            "state=BUFFERING positionMs=${player.currentPosition} bufferedPositionMs=${player.bufferedPosition} bufferedDurationMs=${player.totalBufferedDuration} isLoading=${player.isLoading} isPlaying=${player.isPlaying} uri=${player.currentMediaItem?.localConfiguration?.uri}",
+                        )
                     }
                     if (playbackState == Player.STATE_READY) {
+                        Log.i(
+                            "PlaybackDiag",
+                            "state=READY positionMs=${player.currentPosition} bufferedPositionMs=${player.bufferedPosition} bufferedDurationMs=${player.totalBufferedDuration} isLoading=${player.isLoading} uri=${player.currentMediaItem?.localConfiguration?.uri}",
+                        )
                         diagnostics.onReady(player.currentPosition)
                         updateVideoInfo()
                         subtitleCoordinator.onPlayerReady(player, player.currentTracks)
@@ -793,14 +801,28 @@ class PlayerViewModel @Inject constructor(
                         if (httpErrorBody.isBlank()) "HTTP ${it.responseCode}"
                         else "HTTP ${it.responseCode}: $httpErrorBody"
                     } ?: error.errorCodeName
+                    val causeChain = buildList {
+                        var cause: Throwable? = error
+                        repeat(8) {
+                            if (cause != null) {
+                                add("${cause!!::class.java.simpleName}: ${cause!!.message}")
+                                cause = cause!!.cause
+                            }
+                        }
+                    }.joinToString(" <- ")
+                    val playbackSnapshot = "positionMs=${player.currentPosition} bufferedPositionMs=${player.bufferedPosition} bufferedDurationMs=${player.totalBufferedDuration} playbackState=${player.playbackState} isLoading=${player.isLoading} isPlaying=${player.isPlaying} uri=${player.currentMediaItem?.localConfiguration?.uri}"
                     if (httpError != null) {
-                        Log.w(
-                            "PlayerVM",
-                            "HTTP playback response=${httpError.responseCode} message=${httpError.responseMessage} body=$httpErrorBody uri=${httpError.dataSpec.uri}",
+                        Log.e(
+                            "PlaybackDiag",
+                            "HTTP response=${httpError.responseCode} message=${httpError.responseMessage} body=$httpErrorBody $playbackSnapshot causes=$causeChain",
                             error,
                         )
                     } else {
-                        Log.w("PlayerVM", "Error de reproducción (${error.errorCodeName})", error)
+                        Log.e(
+                            "PlaybackDiag",
+                            "errorCode=${error.errorCode} name=${error.errorCodeName} $playbackSnapshot causes=$causeChain",
+                            error,
+                        )
                     }
                     saveProgress()
                     val sourceError = error.errorCode in
