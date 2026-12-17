@@ -2,6 +2,7 @@ package com.shieldstream.tv.settings.phoneconfig
 
 import android.content.Context
 import android.util.Base64
+import com.shieldstream.tv.domain.TorrentPlaybackRepository
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.Texts
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -36,6 +37,7 @@ class PhoneConfigServer @Inject constructor(
     private val controller: PhoneConfigController,
     private val json: Json,
     private val texts: Texts,
+    private val torrentPlaybackRepository: TorrentPlaybackRepository,
 ) {
     private var server: LocalServer? = null
     private val _lastConfig = MutableStateFlow<PhoneConfigDto?>(null)
@@ -90,6 +92,14 @@ class PhoneConfigServer @Inject constructor(
             if (session.method == Method.GET && session.uri == "/logo.png") {
                 return imageResponse(logo)
             }
+            if (session.method == Method.GET && session.uri == "/api/diagnostics") {
+                if (!authorized(session.headers["authorization"])) {
+                    return jsonResponse(Response.Status.UNAUTHORIZED, mapOf("error" to "unauthorized"))
+                }
+                val archive = runBlocking { torrentPlaybackRepository.diagnosticsArchive() }
+                    ?: return jsonResponse(Response.Status.NOT_FOUND, mapOf("error" to "diagnostics_not_ready"))
+                return zipResponse(archive)
+            }
             if (session.uri != "/api/config") return jsonResponse(Response.Status.NOT_FOUND, "{\"error\":\"not_found\"}")
             if (!authorized(session.headers["authorization"])) return jsonResponse(Response.Status.UNAUTHORIZED, "{\"error\":\"unauthorized\"}")
             return when (session.method) {
@@ -135,6 +145,18 @@ class PhoneConfigServer @Inject constructor(
 
     private fun imageResponse(body: ByteArray): Response =
         NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "image/png", ByteArrayInputStream(body), body.size.toLong()).apply {
+            addHeader("Cache-Control", "no-store")
+            addHeader("X-Content-Type-Options", "nosniff")
+        }
+
+    private fun zipResponse(body: ByteArray): Response =
+        NanoHTTPD.newFixedLengthResponse(
+            Response.Status.OK,
+            "application/zip",
+            ByteArrayInputStream(body),
+            body.size.toLong(),
+        ).apply {
+            addHeader("Content-Disposition", "attachment; filename=\"bambi-diagnostics.zip\"")
             addHeader("Cache-Control", "no-store")
             addHeader("X-Content-Type-Options", "nosniff")
         }
