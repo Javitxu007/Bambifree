@@ -39,19 +39,35 @@ class LenientExtractorsFactory : ExtractorsFactory {
     }
 
     @Synchronized
-    override fun createExtractors(): Array<Extractor> = swapMatroska(delegate.createExtractors())
+    override fun createExtractors(): Array<Extractor> = swapMatroska(delegate.createExtractors(), false)
 
     @Synchronized
     override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> =
-        swapMatroska(delegate.createExtractors(uri, responseHeaders))
+        swapMatroska(delegate.createExtractors(uri, responseHeaders), isLocalTorrentStream(uri))
 
-    private fun swapMatroska(extractors: Array<Extractor>): Array<Extractor> = Array(extractors.size) { i ->
+    private fun isLocalTorrentStream(uri: Uri): Boolean {
+        val localHost = uri.host.equals("127.0.0.1", ignoreCase = true) ||
+            uri.host.equals("localhost", ignoreCase = true) ||
+            uri.host == "::1"
+        return uri.scheme.equals("http", ignoreCase = true) &&
+            localHost &&
+            uri.path.orEmpty().startsWith("/stream/")
+    }
+
+    private fun swapMatroska(
+        extractors: Array<Extractor>,
+        disableSeekForCues: Boolean,
+    ): Array<Extractor> = Array(extractors.size) { i ->
         val e = extractors[i]
         if (e is MatroskaExtractor) {
-            LenientMatroskaExtractor(
-                subtitleParserFactory,
-                if (textTrackTranscodingEnabled) 0 else LenientMatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA,
-            )
+            var flags = if (textTrackTranscodingEnabled) 0 else LenientMatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA
+            if (disableSeekForCues) {
+                // Torrent swarms may not have the final Matroska Cues piece yet.
+                // Do not block the first frame waiting for a tail piece; stream from the
+                // beginning and expose the source as unseekable until a future indexed path exists.
+                flags = flags or LenientMatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES
+            }
+            LenientMatroskaExtractor(subtitleParserFactory, flags)
         } else {
             e
         }
