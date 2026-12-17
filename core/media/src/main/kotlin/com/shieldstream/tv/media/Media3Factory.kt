@@ -14,7 +14,6 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
@@ -41,15 +40,10 @@ import android.media.MediaCodecInfo.CodecProfileLevel as AndroidProfileLevel
 class Media3Factory @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    // Torrent reads can legitimately pause while libtorrent obtains the next verified piece.
-    // Give the local stream server time to recover instead of using the short default HTTP read timeout.
-    // This is a bounded wait, not a change to ExoPlayer's media buffer policy.
-    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-        .setConnectTimeoutMs(15_000)
-        .setReadTimeoutMs(60_000)
-
-    val dataSourceFactory: DataSource.Factory =
-        DefaultDataSource.Factory(context, httpDataSourceFactory)
+    // Keep Media3's standard HTTP timeouts while isolating torrent-engine fixes.
+    // The extended 60s read timeout did not prevent the observed stall and made
+    // failed starts wait too long before reporting an error.
+    val dataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(context)
 
     /**
      * [forcePcmAudio] desactiva el audio directo (Dolby/DTS por HDMI) para que ExoPlayer pueda
