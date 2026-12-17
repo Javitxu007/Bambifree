@@ -256,35 +256,35 @@ jobs:
                   raise SystemExit("Could not find disk stream verified_piece initializer")
               disk_stream = disk_stream.replace(init_marker, init_replacement, 1)
           old_zero_read = """        if read == 0
-                      || (self.current_pos == 0
-                          && !self.first_read_logged
-                          && self.scratch[..read].iter().all(|&byte| byte == 0))
-                  {
-                      self.request_piece_from_libtorrent(piece);
-                      self.schedule_retry(cx, Duration::from_millis(25));
-                      return Poll::Pending;
-                  }"""
+              || (self.current_pos == 0
+                  && !self.first_read_logged
+                  && self.scratch[..read].iter().all(|&byte| byte == 0))
+          {
+              self.request_piece_from_libtorrent(piece);
+              self.schedule_retry(cx, Duration::from_millis(25));
+              return Poll::Pending;
+          }"""
           new_zero_read = """        let suspicious_zero_read = read > 0
-                      && self.scratch[..read].iter().all(|&byte| byte == 0)
-                      && (read >= 64 * 1024
-                          || (self.current_pos == 0 && !self.first_read_logged));
-                  if read == 0 || suspicious_zero_read {
-                      if self.last_cache_flush_piece != Some(piece) {
-                          self.handle.flush_cache();
-                          self.last_cache_flush_piece = Some(piece);
-                          tracing::warn!(
-                              info_hash = %self.info_hash,
-                              file_idx = self.file_idx,
-                              piece,
-                              read,
-                              current_pos = self.current_pos,
-                              "flushed libtorrent disk cache after an empty or zero-filled verified-piece read"
-                          );
-                      }
-                      self.request_piece_from_libtorrent(piece);
-                      self.schedule_retry(cx, Duration::from_millis(25));
-                      return Poll::Pending;
-                  }"""
+              && self.scratch[..read].iter().all(|&byte| byte == 0)
+              && (read >= 64 * 1024
+                  || (self.current_pos == 0 && !self.first_read_logged));
+          if read == 0 || suspicious_zero_read {
+              if self.last_cache_flush_piece != Some(piece) {
+                  self.handle.flush_cache();
+                  self.last_cache_flush_piece = Some(piece);
+                  tracing::warn!(
+                      info_hash = %self.info_hash,
+                      file_idx = self.file_idx,
+                      piece,
+                      read,
+                      current_pos = self.current_pos,
+                      "flushed libtorrent disk cache after an empty or zero-filled verified-piece read"
+                  );
+              }
+              self.request_piece_from_libtorrent(piece);
+              self.schedule_retry(cx, Duration::from_millis(25));
+              return Poll::Pending;
+          }
           if old_zero_read in disk_stream:
               disk_stream = disk_stream.replace(old_zero_read, new_zero_read, 1)
           elif new_zero_read not in disk_stream:
