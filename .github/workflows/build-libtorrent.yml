@@ -247,7 +247,7 @@ jobs:
           read_start_marker = "        if self.verified_piece != Some(piece) && !self.handle.have_piece(piece) {"
           impl_start = disk_stream.find(async_read_marker)
           read_start = disk_stream.find(read_start_marker, impl_start)
-          read_end = disk_stream.find("\\n    }\\n}", read_start)
+          read_end = disk_stream.find("\n    }\n}", read_start)
           if impl_start < 0 or read_start < 0 or read_end < 0:
               raise SystemExit("Could not locate disk-backed AsyncRead body for verified-piece broker")
           broker_read = """        self.request_piece_from_libtorrent(piece);
@@ -262,15 +262,13 @@ jobs:
           disk_stream = disk_stream[:read_start] + broker_read + disk_stream[read_end:]
           # Keep the broker request alive while a peer is supplying the piece.
           # Two seconds caused needless cancel/retry cycles on slower swarms.
-          old_piece_timeout = """                    Duration::from_secs(2),
-                  )
-                  .await"""
-          new_piece_timeout = """                    Duration::from_secs(15),
-                  )
-                  .await"""
-          if old_piece_timeout in disk_stream:
-              disk_stream = disk_stream.replace(old_piece_timeout, new_piece_timeout, 1)
-          elif new_piece_timeout not in disk_stream:
+          if "Duration::from_secs(2)" in disk_stream:
+              disk_stream = disk_stream.replace(
+                  "Duration::from_secs(2)",
+                  "Duration::from_secs(15)",
+                  1,
+              )
+          elif "Duration::from_secs(15)" not in disk_stream:
               raise SystemExit("Could not locate libtorrent read_piece timeout")
           disk_stream_path.write_text(disk_stream)
 
