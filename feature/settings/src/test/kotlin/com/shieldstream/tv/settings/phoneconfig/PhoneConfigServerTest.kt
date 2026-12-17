@@ -6,6 +6,7 @@ import com.shieldstream.tv.domain.ApiService
 import com.shieldstream.tv.domain.DebridService
 import com.shieldstream.tv.domain.SourceProvider
 import com.shieldstream.tv.strings.Texts
+import com.shieldstream.tv.domain.TorrentPlaybackRepository
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.serialization.json.Json
@@ -27,7 +28,7 @@ import org.robolectric.annotation.Config
 class PhoneConfigServerTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val controller = mockk<PhoneConfigController>()
-    private val server = PhoneConfigServer(context, controller, Json { ignoreUnknownKeys = true }, mockk<Texts>(relaxed = true))
+    private val server = PhoneConfigServer(context, controller, Json { ignoreUnknownKeys = true }, mockk<Texts>(relaxed = true), mockk<TorrentPlaybackRepository>(relaxed = true))
     private val client = OkHttpClient()
 
     @After
