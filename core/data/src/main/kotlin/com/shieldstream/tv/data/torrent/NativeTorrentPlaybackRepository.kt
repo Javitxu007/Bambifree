@@ -77,13 +77,22 @@ class JniStreamingServerController @Inject constructor(
 
     override suspend fun stopServer() = startMutex.withLock {
         withContext(Dispatchers.IO) {
-            if (serverBaseUrl != null) {
-                Log.i(TAG, "Stopping embedded torrent server after playback")
-                runCatching { stopServerNative() }
-                    .onFailure { Log.w(TAG, "Could not stop embedded torrent server cleanly", it) }
-                serverBaseUrl = null
-            }
+            if (serverBaseUrl != null) stopLocked()
         }
+    }
+
+    private fun stopLocked() {
+        if (serverBaseUrl == null) return
+        stopServerNative()
+        serverBaseUrl = null
+        clearInactiveCache()
+    }
+
+    private fun clearInactiveCache() {
+        check(serverBaseUrl == null)
+        recordPlaybackDiagnostic("CACHE_CLEAR_BEFORE ${readStorageSnapshot()}")
+        val cleared = StreamSpace.clear(context.cacheDir)
+        recordPlaybackDiagnostic("CACHE_CLEAR success=$cleared ${readStorageSnapshot()}")
     }
 
     override fun recordPlaybackDiagnostic(message: String) {
@@ -209,32 +218,37 @@ class JniStreamingServerController @Inject constructor(
     }.getOrElse { "cacheVolumeStorageUnavailable=${it.javaClass.simpleName}" }
 
     private suspend fun ensureServer(): String = startMutex.withLock {
-        serverBaseUrl?.takeIf { isReachable(it) }?.let { return it }
-
         withContext(Dispatchers.IO) {
-            // Load lazily so a missing ABI/native library is reported as a playback error,
-            // rather than as an uncaught class-initialization failure.
-            ensureNativeLibraryLoaded()
-
-            val configDir = context.filesDir.resolve("stream-server").absolutePath
-            val cacheDir = context.cacheDir.resolve("stream-server").absolutePath
-            Log.i(TAG, "Starting torrent server; SDK=${Build.VERSION.SDK_INT}, ABIs=${Build.SUPPORTED_ABIS.joinToString()}")
-            recordPlaybackDiagnostic("SERVER_START_BEFORE ${readStorageSnapshot()}")
-            val baseUrl = try {
-                startServerNative(context.applicationContext, configDir, cacheDir, 0)
-            } catch (error: LinkageError) {
-                throw IllegalStateException("La biblioteca torrent está cargada, pero falla la llamada JNI de inicio.", error)
-            } ?: error("El motor torrent nativo no ha devuelto una dirección de servidor.")
-            Log.i(TAG, "Native torrent server returned $baseUrl")
-
-            check(isReachable(baseUrl)) {
-                "El motor torrent se inició en $baseUrl, pero /heartbeat no responde."
+            serverBaseUrl?.takeIf { isReachable(it) } ?: run {
+                if (serverBaseUrl != null) stopLocked() else clearInactiveCache()
+                startLocked()
             }
-            Log.i(TAG, "Embedded torrent server heartbeat OK")
-            serverBaseUrl = baseUrl.trimEnd('/')
-            recordPlaybackDiagnostic("SERVER_START_AFTER ${readStorageSnapshot()}")
-            serverBaseUrl!!
         }
+    }
+
+    private fun startLocked(): String {
+        // Load lazily so a missing ABI/native library is reported as a playback error,
+        // rather than as an uncaught class-initialization failure.
+        ensureNativeLibraryLoaded()
+
+        val configDir = context.filesDir.resolve("stream-server").absolutePath
+        val cacheDir = context.cacheDir.resolve("stream-server").absolutePath
+        Log.i(TAG, "Starting torrent server; SDK=${Build.VERSION.SDK_INT}, ABIs=${Build.SUPPORTED_ABIS.joinToString()}")
+        recordPlaybackDiagnostic("SERVER_START_BEFORE ${readStorageSnapshot()}")
+        val baseUrl = try {
+            startServerNative(context.applicationContext, configDir, cacheDir, 0)
+        } catch (error: LinkageError) {
+            throw IllegalStateException("La biblioteca torrent está cargada, pero falla la llamada JNI de inicio.", error)
+        } ?: error("El motor torrent nativo no ha devuelto una dirección de servidor.")
+        Log.i(TAG, "Native torrent server returned $baseUrl")
+
+        serverBaseUrl = baseUrl.trimEnd('/')
+        check(isReachable(baseUrl)) {
+            "El motor torrent se inició en $baseUrl, pero /heartbeat no responde."
+        }
+        Log.i(TAG, "Embedded torrent server heartbeat OK")
+        recordPlaybackDiagnostic("SERVER_START_AFTER ${readStorageSnapshot()}")
+        return serverBaseUrl!!
     }
 
     private fun isReachable(baseUrl: String): Boolean = runCatching {
