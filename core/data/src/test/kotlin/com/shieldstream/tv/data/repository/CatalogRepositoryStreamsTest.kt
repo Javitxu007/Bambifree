@@ -36,6 +36,8 @@ class CatalogRepositoryStreamsTest {
         every { sourceProviders } returns MutableStateFlow(setOf(SourceProvider.KNABEN))
         every { debridService } returns MutableStateFlow(DebridService.ALLDEBRID)
         every { spanishFirst } returns MutableStateFlow(false)
+        every { disabledAddonIds } returns MutableStateFlow(emptySet())
+        every { openMoviesEnabled } returns MutableStateFlow(true)
     }
     private val store = mockk<TokenStore> {
         every { getSecret(any()) } returns null
@@ -105,6 +107,23 @@ class CatalogRepositoryStreamsTest {
         val result = repository.getStreams(item).toList().last()
         assertTrue(result.sources.any { it.provider == "second.example.org" })
         assertTrue(result.unavailable.containsKey("first.example.org"))
+    }
+
+    @Test
+    fun `known open movie appears without installing an addon`() = runTest {
+        val sources = repository.getStreams(item.copy(imdbId = "tt2285752")).toList().last().sources
+        assertEquals(2, sources.size)
+        assertTrue(sources.any { AuthorizedTorrentSources.isRamSource(it) })
+        assertTrue(sources.any { it.directUrl?.startsWith("https://download.blender.org/") == true })
+    }
+
+    @Test
+    fun `switching an addon off stops its requests`() = runTest {
+        val manifest = "https://example.org/manifest.json"
+        every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns manifest
+        every { settings.disabledAddonIds } returns MutableStateFlow(setOf(com.shieldstream.tv.domain.StremioAddons.parse(manifest).single().id))
+        assertTrue(repository.getStreams(item).toList().last().sources.isEmpty())
+        coVerify(exactly = 0) { torrentio.streamsAt(any()) }
     }
 
     private val item = CatalogItem(

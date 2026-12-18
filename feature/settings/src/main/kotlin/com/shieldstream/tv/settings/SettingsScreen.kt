@@ -61,7 +61,9 @@ fun SettingsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val ready = state as? SettingsUiState.Ready
     val context = LocalContext.current
-    val providers by viewModel.providers.collectAsStateWithLifecycle()
+    val installedAddons by viewModel.installedAddons.collectAsStateWithLifecycle()
+    val disabledAddons by viewModel.disabledAddons.collectAsStateWithLifecycle()
+    val openMovies by viewModel.openMovies.collectAsStateWithLifecycle()
     val sourceExclusions by viewModel.sourceExclusions.collectAsStateWithLifecycle()
     val brokenSourceCount by viewModel.brokenSourceCount.collectAsStateWithLifecycle()
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
@@ -98,8 +100,12 @@ fun SettingsScreen(
                     showRequests = isAdmin,
                     pendingRequestCount = pendingRequestCount,
                     onLanguage = { language -> viewModel.setLanguage(language) { restartApp(context) } },
-                    providers = providers,
-                    onToggleProvider = viewModel::toggleProvider,
+                    installedAddons = installedAddons,
+                    disabledAddons = disabledAddons,
+                    openMovies = openMovies,
+                    onToggleAddonProvider = viewModel::toggleAddonProvider,
+                    onToggleOpenMovies = viewModel::toggleOpenMovies,
+                    onManageAddons = onOpenAddons,
                     sourceExclusions = sourceExclusions,
                     brokenSourceCount = brokenSourceCount,
                     onRestoreBrokenSources = viewModel::restoreBrokenSources,
@@ -141,8 +147,12 @@ private fun SettingsList(
     showRequests: Boolean,
     pendingRequestCount: Int,
     onLanguage: (AppLanguage) -> Unit,
-    providers: Set<SourceProvider>,
-    onToggleProvider: (SourceProvider) -> Unit,
+    installedAddons: List<com.shieldstream.tv.domain.StremioAddon>,
+    disabledAddons: Set<String>,
+    openMovies: Boolean,
+    onToggleAddonProvider: (String) -> Unit,
+    onToggleOpenMovies: () -> Unit,
+    onManageAddons: () -> Unit,
     sourceExclusions: SourceExclusions,
     brokenSourceCount: Int,
     onRestoreBrokenSources: () -> Unit,
@@ -162,8 +172,6 @@ private fun SettingsList(
         }
     }
     val otherServices = state.services.filter { !it.service.isDebrid }
-    val providerSections = SourceProvider.entries
-        .map { it to localizedStringResource(it.sectionResource) }
     ProvideMinimalScroll(margin = 56.dp) {
         LazyColumn(
             contentPadding = PaddingValues(horizontal = 120.dp, vertical = 40.dp),
@@ -198,16 +206,24 @@ private fun SettingsList(
             }
             item {
                 Text(
-                    localizedStringResource(StringsR.string.settings_torrentio_sources_opensubtitles_and_podnapisi_subtitles_don),
+                    "Configura proveedores compatibles para contenido autorizado. El catálogo consulta los que estén activados.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = SettingsMuted,
                     modifier = Modifier.padding(start = 4.dp, top = 2.dp),
                 )
             }
             item { SectionTitle(localizedStringResource(StringsR.string.settings_source_finders)) }
-            items(providerSections.distinctBy { it.second }) { (provider, section) ->
-                val enabled = providerSections.filter { it.second == section }.all { it.first in providers }
-                ProviderCard(provider, enabled = enabled, onClick = { onToggleProvider(provider) })
+            item {
+                CompatibleProviderCard("Blender · Creative Commons", "Películas abiertas del catálogo · HTTPS y P2P", openMovies, onToggleOpenMovies)
+            }
+            items(installedAddons, key = { it.id }) { addon ->
+                CompatibleProviderCard(addon.host, if (addon.isValid) "Addon instalado · fuentes para este catálogo" else "Manifest no válido",
+                    addon.isValid && addon.id !in disabledAddons, { if (addon.isValid) onToggleAddonProvider(addon.id) else onManageAddons() })
+            }
+            item {
+                FocusCard(onClick = onManageAddons) {
+                    Text("Añadir o gestionar addons", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                }
             }
             if (brokenSourceCount > 0) {
                 item {

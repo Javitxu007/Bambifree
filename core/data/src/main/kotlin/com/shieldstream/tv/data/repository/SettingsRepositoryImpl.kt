@@ -234,6 +234,19 @@ class SettingsRepositoryImpl @Inject constructor(
     )
     override val debridService: Flow<DebridService> = debridFlow
 
+    private val disabledAddonsFlow = MutableStateFlow(prefs.getStringSet("bichu_disabled_addons", emptySet()).orEmpty().toSet())
+    override val disabledAddonIds: Flow<Set<String>> = disabledAddonsFlow
+    override suspend fun setDisabledAddonIds(ids: Set<String>) {
+        prefs.edit().putStringSet("bichu_disabled_addons", ids).apply()
+        disabledAddonsFlow.value = ids.toSet()
+    }
+    private val openMoviesFlow = MutableStateFlow(prefs.getBoolean("bichu_open_movies", true))
+    override val openMoviesEnabled: Flow<Boolean> = openMoviesFlow
+    override suspend fun setOpenMoviesEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("bichu_open_movies", enabled).apply()
+        openMoviesFlow.value = enabled
+    }
+
     private val providersFlow = MutableStateFlow(
         enabledSourceProviders(
             prefs.getStringSet(KEY_PROVIDERS_OFF, null)

@@ -3,15 +3,16 @@ package com.shieldstream.tv.model
 /** Only the two bundled, licensed Blender fixtures are enabled in the RAM integration build. */
 object RamTestSources {
     const val PROVIDER = "bichu-ram-test"
+    const val OPEN_PROVIDER = "Blender · Creative Commons"
     const val TEARS = "bichu-cc-tears"
     const val SINTEL = "bichu-cc-sintel"
     const val STRESS = "bichu-original-stress"
     fun isTest(source: StreamSource): Boolean = asset(source) != null
     fun asset(source: StreamSource): String? =
-        if (source.provider != PROVIDER) null else when (source.id) {
+        if (source.provider != PROVIDER && source.provider != OPEN_PROVIDER) null else when (source.id) {
             TEARS -> "tears.torrent"
             SINTEL -> "sintel.torrent"
-            STRESS -> "stress.torrent"
+            STRESS -> if (source.provider == PROVIDER) "stress.torrent" else null
             else -> null
         }
     fun make(id: String): StreamSource {

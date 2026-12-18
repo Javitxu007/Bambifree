@@ -140,3 +140,17 @@ private fun providerNote(p: SourceProvider): String = when (p) {
     SourceProvider.COMET -> localizedStringResource(StringsR.string.settings_comet_with_your_real_debrid_token_sent)
     SourceProvider.AIOSTREAMS -> localizedStringResource(StringsR.string.settings_any_stremio_addon_aiostreams_comet_mediafusion_paste)
 }
+
+@Composable
+internal fun CompatibleProviderCard(title: String, note: String, enabled: Boolean, onClick: () -> Unit) {
+    FocusCard(onClick = onClick) { _ ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                Text(note, style = MaterialTheme.typography.bodyMedium, color = SettingsMuted)
+            }
+            Spacer(Modifier.width(24.dp))
+            SegmentOption(if (enabled) localizedStringResource(StringsR.string.settings_on_5f22c1) else localizedStringResource(StringsR.string.settings_off_25e189), selected = enabled)
+        }
+    }
+}

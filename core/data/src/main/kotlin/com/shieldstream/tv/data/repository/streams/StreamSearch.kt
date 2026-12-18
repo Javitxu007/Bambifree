@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -45,14 +46,23 @@ internal class StreamSearch(
     // must not silently disable the compatible addons in a fresh installation.
     fun streams(item: CatalogItem, episode: Episode?): Flow<StreamResults> = channelFlow {
         val configured = StremioAddons.parse(store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)).orEmpty())
-        val valid = configured.filter { it.isValid }
+        val disabled = settings.disabledAddonIds.first()
+        val valid = configured.filter { it.isValid && it.id !in disabled }
+        val imdbId = item.imdbId ?: resolveImdb(item)
+        val openSources = if (item.type == MediaType.MOVIE && settings.openMoviesEnabled.first()) OpenMovieSources.forImdb(imdbId) else emptyList()
         if (valid.isEmpty()) {
-            send(StreamResults(emptyList(), mapOf("Addons" to
-                if (configured.isEmpty()) "No hay addons instalados. Abre Ajustes → Addons o Configurar desde el móvil."
-                else "Los manifests guardados no son válidos. Revísalos en Ajustes."), emptySet()))
+            val note = when {
+                configured.isEmpty() -> "No hay addons instalados. Abre Ajustes → Addons o Configurar desde el móvil."
+                configured.none { it.isValid } -> "Los manifests guardados no son válidos. Revísalos en Ajustes."
+                else -> "Los addons instalados están desactivados."
+            }
+            send(StreamResults(openSources, if (openSources.isEmpty()) mapOf("Addons" to note) else emptyMap(), emptySet()))
             return@channelFlow
         }
-        val imdbId = item.imdbId ?: resolveImdb(item) ?: error(texts.get(StringsR.string.data_imdb_id_missing, item.title))
+        if (imdbId == null) {
+            send(StreamResults(openSources, mapOf("Addons" to "Este título no tiene identificador IMDb."), emptySet()))
+            return@channelFlow
+        }
         val (type, streamId) = if (item.type == MediaType.TV) {
             val ep = episode ?: error(texts.get(StringsR.string.data_pick_an_episode))
             "series" to "$imdbId:${ep.season}:${ep.number}"
@@ -80,7 +90,7 @@ internal class StreamSearch(
                     else -> null
                 }
             }.toMap()
-            return StreamResults(sources, unavailable, pending)
+            return StreamResults(openSources + sources, unavailable, pending)
         }
         send(snapshot())
         coroutineScope {

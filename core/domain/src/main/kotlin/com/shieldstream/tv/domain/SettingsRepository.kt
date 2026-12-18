@@ -107,6 +107,11 @@ interface SettingsRepository {
     val homeRowItemLimit: Flow<Int>
     suspend fun setHomeRowItemLimit(limit: Int)
 
+    val disabledAddonIds: Flow<Set<String>> get() = kotlinx.coroutines.flow.flowOf(emptySet())
+    suspend fun setDisabledAddonIds(ids: Set<String>) {}
+    val openMoviesEnabled: Flow<Boolean> get() = kotlinx.coroutines.flow.flowOf(true)
+    suspend fun setOpenMoviesEnabled(enabled: Boolean) {}
+
     val sourceProviders: Flow<Set<SourceProvider>>
     suspend fun setSourceProviders(providers: Set<SourceProvider>)
 

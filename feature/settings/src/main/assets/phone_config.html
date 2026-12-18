@@ -135,6 +135,7 @@ function renderAddonsCard(){
   heading.append(element('label','',t.addons));
   top.append(heading,element('div','key-status',config.addons.length+' / '+t.addons));card.append(top);
   card.append(element("p","muted","Añade únicamente manifests de servicios que ofrezcan contenido propio o autorizado. No requiere servicios de pago."));
+  const openRow=element('label','check'),openCheck=document.createElement('input');openCheck.type='checkbox';openCheck.checked=config.openMoviesEnabled!==false;openCheck.onchange=()=>config.openMoviesEnabled=openCheck.checked;openRow.append(openCheck,element('span','','Blender · Creative Commons'));card.append(openRow);
   if(!config.addons.length&&!addonChanges.length)card.append(element('p','muted',t.noAddons));
   for(const addon of config.addons){
     const index=addonChanges.findIndex(change=>change.id===addon.id),change=index>=0?addonChanges[index]:null;
@@ -143,7 +144,7 @@ function renderAddonsCard(){
     if(addon.logoUrl){
       const logo=document.createElement('img');logo.className='addon-logo';logo.src=addon.logoUrl;logo.alt='';logo.onerror=()=>logo.remove();heading.append(logo);
     }
-    heading.append(title);row.append(heading);
+    heading.append(title);const enabled=document.createElement('input');enabled.type='checkbox';enabled.checked=addon.enabled!==false;enabled.setAttribute('aria-label','Activar '+addon.title);enabled.onchange=()=>addon.enabled=enabled.checked;heading.append(enabled);row.append(heading);
     if(!addon.valid)row.append(element('p','field-error',t.invalid));
     if(addon.detail)row.append(element('p','success',addon.detail));
     if(change&&change.remove){
@@ -218,7 +219,7 @@ function render(){
     fillSelect('setup-subtitles',[['OFF',t.subtitlesOff],['SPANISH',t.subtitlesSpanish],['ENGLISH',t.subtitlesEnglish]],config.setup.subtitles,value=>config.setup.subtitles=value);
     renderWizard();
   }else{
-    $('debrid-section').classList.add('hidden');$('keys-section').classList.remove('hidden');$('providers-section').classList.remove('hidden');$('preferences-section').classList.remove('hidden');
+    $('debrid-section').classList.add('hidden');$('keys-section').classList.remove('hidden');$('providers-section').classList.toggle('hidden',!config.providerGroups.length);$('preferences-section').classList.remove('hidden');
     $('setup-fields').classList.add('hidden');$('setup-wizard').classList.add('hidden');$('completion').classList.add('hidden');$('back').classList.add('hidden');$('form').classList.remove('hidden');
   }
 }
@@ -233,7 +234,7 @@ function payload(){
   const keys=testingOnly?[]:[...keyChanges.values()].filter(change=>!config.setup||change.service===service);
   const addons=(testingOnly?addonChanges.filter(change=>change.test):addonChanges)
     .map(change=>({id:change.id,value:change.remove?null:change.value,remove:change.remove,test:change.test===true}));
-  const body={debrid:$('debrid').value,providers,lightweightUi:$('pref-lightweightUi').checked,experimentalSubtitleSync:$('pref-experimentalSubtitleSync').checked,autoNextEpisode:$('pref-autoNextEpisode').checked,keys,addons};
+  const body={debrid:$('debrid').value,providers,lightweightUi:$('pref-lightweightUi').checked,experimentalSubtitleSync:$('pref-experimentalSubtitleSync').checked,autoNextEpisode:$('pref-autoNextEpisode').checked,keys,addons,disabledAddonIds:config.addons.filter(a=>a.enabled===false).map(a=>a.id),openMoviesEnabled:config.openMoviesEnabled!==false};
   if(config.setup){body.language=$('setup-language').value;body.audio=$('setup-audio').value;body.subtitles=$('setup-subtitles').value}
   return body;
 }

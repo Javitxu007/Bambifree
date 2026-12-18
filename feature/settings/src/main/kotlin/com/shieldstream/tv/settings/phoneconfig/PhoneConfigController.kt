@@ -49,6 +49,7 @@ data class PhoneAddonDto(
     val valid: Boolean,
     val detail: String? = null,
     val logoUrl: String? = null,
+    val enabled: Boolean = true,
 )
 
 @Serializable
@@ -83,6 +84,7 @@ data class PhoneConfigDto(
     val preferences: PhonePreferencesDto,
     val addons: List<PhoneAddonDto>,
     val setup: PhoneSetupDto? = null,
+    val openMoviesEnabled: Boolean = true,
 )
 
 @Serializable
@@ -104,6 +106,8 @@ data class PhoneConfigUpdateDto(
     val language: String? = null,
     val audio: String? = null,
     val subtitles: String? = null,
+    val disabledAddonIds: List<String>? = null,
+    val openMoviesEnabled: Boolean? = null,
 )
 
 sealed interface PhoneConfigUpdateResult {
@@ -123,6 +127,7 @@ class PhoneConfigController @Inject constructor(
         val keys = apiKeys.keys.value
         val debrid = settings.debridService.first()
         val enabledProviders = settings.sourceProviders.first()
+        val disabledAddons = settings.disabledAddonIds.first()
         val setup = if (mode == PhoneConfigMode.SETUP) {
             PhoneSetupDto(
                 audio = when {
@@ -158,15 +163,7 @@ class PhoneConfigController @Inject constructor(
                         required = service.required,
                     )
                 },
-            providerGroups = SourceProvider.entries.filter { it == SourceProvider.AIOSTREAMS }
-                .groupBy { texts.get(it.sectionResource) }
-                .map { (title, group) ->
-                    PhoneProviderGroupDto(
-                        title = title,
-                        providers = group.map { it.name },
-                        enabled = group.all { it in enabledProviders },
-                    )
-                },
+            providerGroups = emptyList(),
             preferences = PhonePreferencesDto(
                 lightweightUi = settings.lightweightUi.first(),
                 experimentalSubtitleSync = settings.experimentalSubtitleSync.first(),
@@ -179,9 +176,11 @@ class PhoneConfigController @Inject constructor(
                     valid = addon.isValid,
                     detail = addonTestResults[addon.id],
                     logoUrl = metadata[index]?.logoUrl?.takeUnless { it.isBlank() },
+                    enabled = addon.id !in disabledAddons,
                 )
             },
             setup = setup,
+            openMoviesEnabled = settings.openMoviesEnabled.first(),
         )
     }
 
@@ -300,6 +299,8 @@ class PhoneConfigController @Inject constructor(
             apiKeys.set(ApiService.AIOSTREAMS, StremioAddons.serialize(updatedAddons))
         }
         settings.setSourceProviders(if (updatedAddons.isNotEmpty()) setOf(SourceProvider.AIOSTREAMS) else providers.intersect(setOf(SourceProvider.AIOSTREAMS)))
+        request.disabledAddonIds?.let { ids -> settings.setDisabledAddonIds(ids.toSet().intersect(updatedAddons.map { it.id }.toSet())) }
+        request.openMoviesEnabled?.let { settings.setOpenMoviesEnabled(it) }
         settings.setLightweightUi(request.lightweightUi)
         settings.setExperimentalSubtitleSync(request.experimentalSubtitleSync)
         settings.setAutoNextEpisode(request.autoNextEpisode)

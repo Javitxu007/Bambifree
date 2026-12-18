@@ -209,6 +209,20 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    val installedAddons = apiKeys.keys.map { StremioAddons.parse(it[ApiService.AIOSTREAMS].orEmpty()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val disabledAddons = settings.disabledAddonIds.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+    val openMovies = settings.openMoviesEnabled.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    fun toggleAddonProvider(id: String) {
+        viewModelScope.launch {
+            val current = settings.disabledAddonIds.first()
+            settings.setDisabledAddonIds(if (id in current) current - id else current + id)
+        }
+    }
+    fun toggleOpenMovies() {
+        viewModelScope.launch { settings.setOpenMoviesEnabled(!settings.openMoviesEnabled.first()) }
+    }
+
     val providers: StateFlow<Set<SourceProvider>> =
         settings.sourceProviders.stateIn(viewModelScope, SharingStarted.Eagerly, SourceProvider.entries.toSet())
 
