@@ -8,7 +8,6 @@ import coil.ImageLoaderFactory
 import com.shieldstream.tv.data.security.TokenStore
 import androidx.work.Configuration
 import androidx.hilt.work.HiltWorkerFactory
-import com.shieldstream.tv.domain.ApiService
 import com.shieldstream.tv.domain.EpisodeTrackingRepository
 import com.shieldstream.tv.watchnext.WatchNextManager
 import dagger.hilt.android.HiltAndroidApp
@@ -50,11 +49,6 @@ class App : Application(), ImageLoaderFactory, Configuration.Provider {
         tokenStore.seedOnce(TokenStore.RD_TOKEN, BuildConfig.RD_TOKEN)
         tokenStore.seedOnce(TokenStore.TMDB_KEY, BuildConfig.TMDB_API_KEY)
         tokenStore.seedOnce(TokenStore.SUBDL_KEY, BuildConfig.SUBDL_API_KEY)
-        // Solo en Bambi Pruebas: si no hay ningún addon, se deja preconfigurado Torrentio (código abierto) limitado
-        // a las webs españolas, para tener una sección solo con fuentes en castellano. Se quita desde Ajustes → Addons.
-        if (BuildConfig.DEBUG) {
-            tokenStore.seedOnce(TokenStore.keyNameFor(ApiService.AIOSTREAMS), DEBUG_SPANISH_ADDON)
-        }
         StartupTrace.mark("App claves")
         watchNext.start()
         StartupTrace.mark("App watchNext")
@@ -67,8 +61,4 @@ class App : Application(), ImageLoaderFactory, Configuration.Provider {
 
     override fun newImageLoader(): ImageLoader = imageLoader.get()
 
-    private companion object {
-        const val DEBUG_SPANISH_ADDON =
-            "https://torrentio.strem.fun/providers=mejortorrent,wolfmax4k,cinecalidad|language=spanish/manifest.json"
-    }
 }

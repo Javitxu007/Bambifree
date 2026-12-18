@@ -6,6 +6,16 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.unit.dp
+import com.shieldstream.tv.model.RamTestSources
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -66,8 +76,8 @@ fun AppNavHost(
     val watchNextNavigation: WatchNextNavigationViewModel = hiltViewModel()
     // Al abrir en frío, la intro de Bambi (mientras se precarga el Inicio) va ENCIMA de "¿Quién está viendo?", que ya
     // está debajo: al terminar, la película avanza y el fotograma siguiente es esa pantalla (reveal 0→1, IntroReveal).
-    val start = remember { if (gate.needsSetup) "setup" else "profiles" }
-    var coldIntro by remember { mutableStateOf(!gate.needsSetup) }
+    val start = remember { "ram_samples" }
+    var coldIntro by remember { mutableStateOf(false) }
     var reveal by remember { mutableFloatStateOf(if (coldIntro) 0f else 1f) }
     // Para que el gato vaya fluido, lo pesado (montar la navegación y "¿Quién está viendo?") se hace con la intro
     // quieta en rojo: primero se pinta la intro, luego se monta lo de debajo y, ya montado, arranca la animación.
@@ -141,6 +151,16 @@ fun AppNavHost(
     ) {
     if (hostAllowed) {
     NavHost(navController = navController, startDestination = start) {
+        composable("ram_samples") { entry ->
+            RamSamplesScreen(
+                onPlay = { id -> if (entry.isVisible()) {
+                    val source = RamTestSources.make(id)
+                    holder.playQueue(listOf(source), source.title, fromStart = true)
+                    navController.navigate("player") { launchSingleTop = true }
+                } },
+                onOpenBambi = { navController.navigate(if (gate.needsSetup) "setup" else "profiles") },
+            )
+        }
         composable("setup") {
             val toProfiles = {
                 navController.navigate("profiles") { popUpTo("setup") { inclusive = true } }
@@ -292,6 +312,7 @@ fun AppNavHost(
                 onOpenPhoneConfig = { navController.navigate("phone_config") },
                 onOpenAddons = { navController.navigate("addons") },
                 onOpenRequests = { navController.navigate("requests") },
+                onOpenRamTest = { navController.navigate("ram_samples") },
             )
         }
         composable("addons") { entry ->
@@ -388,8 +409,25 @@ private fun ResumeIntroOverlay(
 /** Margen tras la intro antes de bajar los iconos de perfil que falten (que no coincida con la entrada al Inicio). */
 private const val ICON_WARM_DELAY_MS = 8_000L
 
-private val NO_RESUME_INTRO_ROUTES = setOf("intro", "player", "setup", "phone_setup", "profile_loading")
+private val NO_RESUME_INTRO_ROUTES = setOf("intro", "player", "setup", "phone_setup", "profile_loading", "ram_samples")
 
 private val WATCH_NEXT_INTERRUPT_ROUTES = setOf("details", "player", "settings")
 
 private fun NavBackStackEntry.isVisible() = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+/** Temporary integration entry; the main Bambi navigation and PlayerScreen remain unchanged. */
+@Composable
+private fun RamSamplesScreen(onPlay: (String) -> Unit, onOpenBambi: () -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("Bambi by Bichu · prueba del motor RAM",
+                style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
+            Text("Películas de Blender Foundation · Creative Commons BY 3.0")
+            Button(onClick = { onPlay(RamTestSources.TEARS) }, modifier = Modifier.focusRequester(first)) { Text("Tears of Steel") }
+            Button(onClick = { onPlay(RamTestSources.SINTEL) }) { Text("Sintel") }
+            Button(onClick = onOpenBambi) { Text("Abrir interfaz Bambi") }
+        }
+    }
+}

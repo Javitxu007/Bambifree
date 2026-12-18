@@ -37,6 +37,7 @@ import com.shieldstream.tv.media.Media3Factory
 import com.shieldstream.tv.media.PlaybackPolicyProvider
 import com.shieldstream.tv.media.VideoFormatInspector
 import androidx.media3.common.PlaybackException
+import com.shieldstream.tv.model.RamTestSources
 import com.shieldstream.tv.model.ExternalSubtitle
 import com.shieldstream.tv.model.PlaybackVideoInfo
 import com.shieldstream.tv.model.SubtitleAppearance
@@ -115,6 +116,8 @@ class PlayerViewModel @Inject constructor(
     private val playbackSnapshot = holder.playback.value
     private val queueSnapshot = playbackSnapshot?.sources.orEmpty()
     private val mediaSnapshot = playbackSnapshot?.media
+    val isRamTest = queueSnapshot.isNotEmpty() && queueSnapshot.all(RamTestSources::isTest)
+    fun ramDiagnostics(): String? = torrentPlaybackRepository.currentDiagnostics()
     val title: StateFlow<String> = MutableStateFlow(playbackSnapshot?.label.orEmpty()).asStateFlow()
 
     val seekThumbnails: StateFlow<Boolean> = combine(
@@ -173,8 +176,8 @@ class PlayerViewModel @Inject constructor(
     private val autoSkipIntro: StateFlow<Boolean> = settings.autoSkipIntro.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     // --- Castellano de verdad ---------------------------------------------------------------------------
-    private val spanishOnly = profiles.active.value.spanishOnlySources
-    private val spanishFirst = profiles.active.value.spanishFirst || spanishOnly
+    private val spanishOnly = !isRamTest && profiles.active.value.spanishOnlySources
+    private val spanishFirst = !isRamTest && (profiles.active.value.spanishFirst || spanishOnly)
     private val subtitlePreference = profiles.active.value.subtitlePreference
     /** Clave estable del título para recordar audio/subtítulos (la misma en todos los episodios). */
     // Misma clave para todos los episodios: el IMDb de la serie o, si falta, su título (la etiqueta incluye el episodio).
@@ -183,7 +186,7 @@ class PlayerViewModel @Inject constructor(
     val subtitleAppearance: StateFlow<SubtitleAppearance> = _subtitleAppearance.asStateFlow()
     val tracksPanelCard: StateFlow<Boolean> = settings.tracksPanelCard.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     private val experimentalSubtitleSync = profiles.active.value.experimentalSubtitleSync
-    val matchContentFrameRate = profiles.active.value.matchContentFrameRate
+    val matchContentFrameRate = !isRamTest && profiles.active.value.matchContentFrameRate
     private val frameRateProbe = EarlyFrameRateProbe(media3Factory.dataSourceFactory)
     var earlyFrameRate: Float? = null
         private set
@@ -192,6 +195,7 @@ class PlayerViewModel @Inject constructor(
     private var playbackVisible = true
     private var playerGeneration = 0L
     private var playerCreationJob: Job? = null
+    private var resolveJob: Job? = null
     private var storageJob: Job? = null
     private var earlyPreparationPending: ExoPlayer? = null
     private var trackSelectionToRestore: TrackSelectionParameters? = null
@@ -268,7 +272,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun playFrom(from: Int) {
-        viewModelScope.launch {
+        resolveJob = viewModelScope.launch {
             sourceFailover.resolve(from).collect { event ->
                 when (event) {
                     is SourceResolutionEvent.Resolving -> {
@@ -289,8 +293,8 @@ class PlayerViewModel @Inject constructor(
         trace("source_resolved", "attempt=${event.index + 1}")
         resolvedUrl = event.url
         embeddedSource = event.source.takeIf {
-            event.url.startsWith("http://127.0.0.1:") && event.url.contains("/stream/") &&
-                it.infoHash.matches(Regex("[a-fA-F0-9]{40}"))
+            event.url.startsWith("http://127.0.0.1:") && (RamTestSources.isTest(it) ||
+                (event.url.contains("/stream/") && it.infoHash.matches(Regex("[a-fA-F0-9]{40}"))))
         }
         subtitleCoordinator.onNewSource()
         val source = event.source
@@ -642,6 +646,7 @@ class PlayerViewModel @Inject constructor(
         audioSwitchJob?.cancel()
         audioSwitchJob = null
         playerGeneration++
+        if (isRamTest) { resolveJob?.cancel(); resolveJob = null }
         storageJob?.cancel()
         playerCreationJob?.cancel()
         playerCreationJob = null
@@ -657,6 +662,10 @@ class PlayerViewModel @Inject constructor(
         _videoInfo.value = null
         // The native stream-server exposes a real shutdown JNI entry point. Stop it only
         // after ExoPlayer has released the HTTP stream, and never block the UI thread.
+        if (isRamTest) {
+            resolvedUrl?.let(torrentPlaybackRepository::releaseSession)
+            return
+        }
         val previousShutdown = shutdownJob
         shutdownJob = viewModelScope.launch(Dispatchers.IO) {
             previousShutdown?.join()
@@ -668,7 +677,10 @@ class PlayerViewModel @Inject constructor(
     fun onStart() {
         playbackVisible = true
         if (_player.value != null || playerCreationJob?.isActive == true) return
-        val url = resolvedUrl ?: return
+        val url = resolvedUrl ?: run {
+            if (isRamTest && started && _uiState.value is PlayerUiState.Resolving && resolveJob?.isActive != true) playFrom(0)
+            return
+        }
         launchPlayer(url, resumePositionMs, refreshLocal = true)
         // Recreate the session-scoped polling jobs after returning from the background.
         startProgressSaver()
@@ -728,7 +740,7 @@ class PlayerViewModel @Inject constructor(
         forcePcmAudio = _playbackSpeed.value != 1f
         audioSwitchJob?.cancel()
         audioOutput = AudioOutputSwitch(forcePcmAudio)
-        val player = media3Factory.createPlayer(policy, audioOutput)
+        val player = media3Factory.createPlayer(policy, audioOutput, ramTest = isRamTest)
         trace("player_created")
         if (matchContentFrameRate) {
             // PlayerScreen coordinates non-seamless Activity and surface display-mode changes.
@@ -1054,6 +1066,7 @@ class PlayerViewModel @Inject constructor(
         _player.value?.release()
         _player.value = null
         _videoInfo.value = null
+        if (isRamTest) resolvedUrl?.let(torrentPlaybackRepository::releaseSession)
         super.onCleared()
     }
 

@@ -18,6 +18,12 @@ interface TorrentPlaybackRepository {
     /** Stops the embedded torrent engine after its player session has been released. */
     suspend fun stopServer()
 
+    /** Stops only the specified completed session; must not affect a newer one. */
+    fun releaseSession(url: String) = Unit
+
+    /** Optional live telemetry for the experimental playback screen. */
+    fun currentDiagnostics(): String? = null
+
     /** Adds a redacted player event to the bounded in-memory diagnostic log. */
     fun recordPlaybackDiagnostic(message: String) = Unit
 

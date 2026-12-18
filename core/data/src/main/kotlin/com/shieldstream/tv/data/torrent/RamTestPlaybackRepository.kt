@@ -1,0 +1,166 @@
+package com.shieldstream.tv.data.torrent
+
+import android.content.Context
+import android.os.Build
+import android.os.StatFs
+import com.shieldstream.tv.domain.TorrentPlaybackRepository
+import com.shieldstream.tv.model.RamTestSources
+import com.shieldstream.tv.model.StreamSource
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.io.IOException
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.concurrent.thread
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Experimental adapter: fixed Creative Commons samples, one child process per session. */
+@Singleton
+class RamTestPlaybackRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : TorrentPlaybackRepository {
+    private class Session(val process: Process, val metadata: File, val initial: Long) {
+        val ready = CompletableDeferred<String>()
+        @Volatile var url: String? = null
+        @Volatile var metrics = "Buscando conexiones P2P..."
+    }
+    private val lock = Any()
+    @Volatile private var active: Session? = null
+    private val events = ArrayDeque<String>()
+    private fun freeMiB() = StatFs(context.cacheDir.absolutePath).availableBytes / (1024L * 1024)
+
+    override suspend fun streamUrl(source: StreamSource): String {
+        val asset = RamTestSources.asset(source)
+            ?: error("Motor RAM experimental: selecciona una película autorizada del menú de pruebas.")
+        check(Build.VERSION.SDK_INT >= 24) { "Android 7 o posterior requerido." }
+        var started: Session? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                val session = synchronized(lock) {
+                    active?.let(::closeLocked)
+                    val work = File(context.cacheDir, "ram-test").apply { mkdirs() }
+                    val meta = File.createTempFile("sample-", ".torrent", work)
+                    try {
+                        context.assets.open(asset).use { input -> meta.outputStream().use { input.copyTo(it) } }
+                        val executable = File(context.applicationInfo.nativeLibraryDir, "libbambi_ram_lab.so")
+                        check(executable.canExecute()) { "Motor RAM ARMv7 no disponible" }
+                        val process = ProcessBuilder(executable.absolutePath, meta.absolutePath, work.absolutePath, "remote")
+                            .directory(work).redirectErrorStream(true).start()
+                        Session(process, meta, freeMiB()).also {
+                            started = it
+                            active = it
+                        }
+                    } catch (e: Throwable) {
+                        meta.delete()
+                        throw e
+                    }
+                }
+                readOutput(session)
+                val url = withTimeoutOrNull(110_000) { session.ready.await() }
+                    ?: throw IOException("Sin datos P2P en 110 segundos. Prueba otra película.")
+                check(active === session) { "La sesión ya se ha cerrado" }
+                url
+            }
+        } catch (e: Throwable) {
+            synchronized(lock) { started?.let(::closeLocked) }
+            if (e !is kotlinx.coroutines.CancellationException) {
+                recordPlaybackDiagnostic("RAM_START_FAILURE " + (e.message ?: e.javaClass.simpleName))
+                runCatching { captureDiagnostics("RAM start failed") }
+            }
+            throw e
+        }
+    }
+
+    private fun readOutput(session: Session) {
+        thread(name = "bichu-ram-output", isDaemon = true) {
+            try {
+                session.process.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        when {
+                            line.startsWith("READY http://127.0.0.1:") -> {
+                                val url = line.removePrefix("READY ")
+                                if (READY_URL.matches(url)) {
+                                    session.url = url
+                                    session.ready.complete(url)
+                                }
+                            }
+                            line.startsWith("METRICS ") -> {
+                                val v = line.split(' ').drop(1).mapNotNull { it.substringAfter('=').toLongOrNull() }
+                                if (v.size == 4) {
+                                    session.metrics = "Caché RAM: ${v[0] shr 20} MiB | Pico: ${v[1] shr 20} MiB | Heap: ${v[2] shr 20} MiB | Peers: ${v[3]}"
+                                }
+                            }
+                            line.startsWith("FAIL ") -> {
+                                val message = if (line.contains("no remote data")) "Sin datos P2P en 100 segundos" else "Motor detenido por protección de memoria"
+                                session.ready.completeExceptionally(IOException(message))
+                                session.metrics = message
+                            }
+                            line.startsWith("SOURCE ") -> recordPlaybackDiagnostic(line.take(200))
+                        }
+                    }
+                }
+            } catch (_: IOException) {
+                // A stopped process closes its output pipe.
+            } finally {
+                session.ready.completeExceptionally(IOException("Motor RAM cerrado antes de estar listo"))
+                synchronized(lock) { closeLocked(session) }
+            }
+        }
+    }
+
+    private fun closeLocked(session: Session) {
+        if (active === session) active = null
+        session.ready.completeExceptionally(IOException("Sesión RAM cerrada"))
+        session.process.destroy()
+        session.metadata.delete()
+    }
+
+    override suspend fun stopServer() = withContext(Dispatchers.IO) {
+        synchronized(lock) { active?.let(::closeLocked) }
+        Unit
+    }
+
+    override fun releaseSession(url: String) {
+        synchronized(lock) { active?.takeIf { it.url == url }?.let(::closeLocked) }
+    }
+
+    override fun currentDiagnostics(): String? = active?.let {
+        "Disco libre: ${freeMiB()} MiB (inicio: ${it.initial})\n${it.metrics}"
+    }
+
+    override fun recordPlaybackDiagnostic(message: String) {
+        val safe = message.replace(Regex("(?i)(https?://[^\\s?]+)\\?[^\\s]+"), "$1?<redacted>")
+            .replace(Regex("(?i)magnet:\\?[^\\s]+"), "magnet:?<redacted>")
+        synchronized(events) {
+            events.addLast("${System.currentTimeMillis()} ${safe.take(500)}")
+            while (events.size > 200) events.removeFirst()
+        }
+    }
+
+    override suspend fun captureDiagnostics(reason: String) = withContext(Dispatchers.IO) {
+        val target = File(context.filesDir, "diagnostics").apply { mkdirs() }
+        val tmp = File(target, "latest-diagnostics.tmp")
+        val archive = File(target, "latest-diagnostics.zip")
+        val entries = synchronized(events) { events.toList() }
+        ZipOutputStream(tmp.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("ram-engine.txt"))
+            zip.write(("Experimental RAM engine\n" + reason.take(500) + "\n" + currentDiagnostics().orEmpty() + "\n" + entries.joinToString("\n")).toByteArray())
+            zip.closeEntry()
+        }
+        check(tmp.renameTo(archive))
+        Unit
+    }
+
+    override suspend fun diagnosticsArchive(): ByteArray? = withContext(Dispatchers.IO) {
+        File(context.filesDir, "diagnostics/latest-diagnostics.zip").takeIf { it.isFile && it.length() <= 512 * 1024 }?.readBytes()
+    }
+
+    private companion object {
+        val READY_URL = Regex("http://127\\.0\\.0\\.1:[0-9]{1,5}/fixture\\.mp4")
+    }
+}

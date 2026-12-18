@@ -1,0 +1,7 @@
+Experimental RAM motor test
+Blender Foundation: Sintel and Tears of Steel, Creative Commons Attribution 3.0
+https://www.utorrent.com/licensed-samples/
+https://creativecommons.org/licenses/by/3.0/
+TorrServer source (GPL-3.0): https://github.com/YouROK/TorrServer/tree/248c2cf075aa7300980e741af8e7e1c9cd8f61e4
+Integration source: https://github.com/Javitxu007/Bambifree/tree/experiment/ram-engine-validation
+See experiments/ram-engine/android for the wrapper and cache instrumentation.

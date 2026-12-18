@@ -28,15 +28,15 @@ val traktRedirectUri: String = localProps.getProperty("traktRedirectUri")?.trim(
 android {
     namespace = "com.shieldstream.tv"
     compileSdk = 36
-    ndkVersion = "29.0.13846066"
 
     defaultConfig {
         applicationId = "com.shieldstream.tv"
-        minSdk = 21
+        minSdk = 24
         targetSdk = 35
-        versionCode = 108
-        versionName = "1.0.8"
+        versionCode = 109
+        versionName = "1.0.9-ram"
         manifestPlaceholders["appLabel"] = "@string/app_name"
+        ndk { abiFilters += "armeabi-v7a" }
 
         buildConfigField("String", "RD_TOKEN", "\"$rdToken\"")
         buildConfigField("String", "SUBDL_API_KEY", "\"$subdlApiKey\"")
@@ -44,6 +44,13 @@ android {
         buildConfigField("String", "TRAKT_CLIENT_ID", "\"$traktClientId\"")
         buildConfigField("String", "TRAKT_CLIENT_SECRET", "\"$traktClientSecret\"")
         buildConfigField("String", "TRAKT_REDIRECT_URI", "\"$traktRedirectUri\"")
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += "**/libbambi_ram_lab.so"
+        }
     }
 
     buildFeatures {
@@ -70,7 +77,7 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = ".ramtest"
             versionNameSuffix = "-pruebas"
             manifestPlaceholders["appLabel"] = "Bambi by Bichu"
         }
@@ -135,78 +142,3 @@ dependencies {
 }
 
 
-// Experimental build: use the same libtorrent backend as the Stremio Native Android
-// reference client. The workflow installs each ABI's vcpkg dependencies before Gradle runs.
-data class StreamServerTarget(
-    val taskSuffix: String,
-    val abi: String,
-    val rustTarget: String,
-    val vcpkgTriplet: String,
-    val vcpkgArch: String,
-    val makeHost: String,
-    val androidAbi: String,
-)
-
-val streamServerRoot = rootProject.file("stream-server")
-val vcpkgRoot = providers.environmentVariable("VCPKG_ROOT").orNull
-val streamServerTargets = listOf(
-    StreamServerTarget("Arm64", "arm64-v8a", "aarch64-linux-android", "arm64-android", "arm64", "aarch64-linux-android", "arm64-v8a"),
-    StreamServerTarget("Armv7", "armeabi-v7a", "armv7-linux-androideabi", "arm-android", "arm", "armv7a-linux-androideabi", "armeabi-v7a"),
-    StreamServerTarget("X86_64", "x86_64", "x86_64-linux-android", "x64-android", "x64", "x86_64-linux-android", "x86_64"),
-    StreamServerTarget("X86", "x86", "i686-linux-android", "x86-android", "x86", "i686-linux-android", "x86"),
-)
-
-streamServerTargets.forEach { target ->
-    tasks.register<Exec>("buildStreamServer${target.taskSuffix}") {
-        workingDir = streamServerRoot.resolve("server")
-        val installedDir = rootProject.file("vcpkg_installed-${target.abi}").absolutePath
-        val tripletRoot = "${installedDir}/${target.vcpkgTriplet}"
-        vcpkgRoot?.let { environment("VCPKG_ROOT", it) }
-        environment("VCPKG_INSTALLED_DIR", installedDir)
-        environment("VCPKGRS_TRIPLET", target.vcpkgTriplet)
-        environment("PKG_CONFIG_ALLOW_CROSS", "1")
-        environment("PKG_CONFIG_PATH", "${tripletRoot}/lib/pkgconfig")
-        environment("PKG_CONFIG_SYSROOT_DIR", tripletRoot)
-        environment("OPENSSL_DIR", tripletRoot)
-        commandLine(
-            "cargo", "ndk",
-            "--target", target.rustTarget,
-            "--platform", "24",
-            "build", "--lib", "--release",
-            "--no-default-features", "--features", "libtorrent",
-        )
-    }
-}
-
-tasks.register<Copy>("copyStreamServerJniLibs") {
-    dependsOn(streamServerTargets.map { "buildStreamServer${it.taskSuffix}" })
-    streamServerTargets.forEach { target ->
-        from(streamServerRoot.resolve("target/${target.rustTarget}/release/libstream_server.so")) {
-            into(target.abi)
-        }
-    }
-    into("src/main/jniLibs")
-}
-
-// The Rust server links against the Android NDK's shared C++ runtime.
-val androidNdkHome = providers.environmentVariable("ANDROID_NDK_HOME").orNull
-    ?: error("ANDROID_NDK_HOME must point to the installed Android NDK")
-val cppRuntimeTargets = listOf(
-    "arm64-v8a" to "aarch64-linux-android",
-    "armeabi-v7a" to "arm-linux-androideabi",
-    "x86_64" to "x86_64-linux-android",
-    "x86" to "i686-linux-android",
-)
-
-tasks.register<Copy>("copyAndroidCppSharedRuntime") {
-    cppRuntimeTargets.forEach { (abi, triple) ->
-        from("$androidNdkHome/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple/libc++_shared.so") {
-            into(abi)
-        }
-    }
-    into("src/main/jniLibs")
-}
-
-tasks.named("preBuild") {
-    dependsOn("copyStreamServerJniLibs", "copyAndroidCppSharedRuntime")
-}

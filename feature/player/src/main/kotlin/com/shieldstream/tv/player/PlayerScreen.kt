@@ -98,6 +98,13 @@ fun PlayerScreen(
     viewModel: PlayerViewModel = hiltViewModel(),
 ) {
     val player by viewModel.player.collectAsStateWithLifecycle()
+    var ramStatus by remember { mutableStateOf("") }
+    LaunchedEffect(viewModel) {
+        if (viewModel.isRamTest) while (true) {
+            ramStatus = viewModel.ramDiagnostics().orEmpty()
+            delay(1000)
+        }
+    }
     val videoInfo by viewModel.videoInfo.collectAsStateWithLifecycle()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val title by viewModel.title.collectAsStateWithLifecycle()
@@ -553,6 +560,10 @@ fun PlayerScreen(
             is PlayerUiState.Resolving -> StatusOverlay(title = title, message = s.message, loading = true)
             is PlayerUiState.Error -> StatusOverlay(title = title, message = s.message, loading = false)
             PlayerUiState.Playing -> Unit
+        }
+        if (viewModel.isRamTest && ramStatus.isNotBlank()) {
+            Text(text = ramStatus, color = Color.White, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.align(Alignment.TopEnd).padding(20.dp).background(Color.Black.copy(alpha = 0.8f)).padding(8.dp))
         }
     }
 }

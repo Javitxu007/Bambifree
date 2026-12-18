@@ -14,6 +14,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
@@ -49,7 +50,7 @@ class Media3Factory @Inject constructor(
      * [forcePcmAudio] desactiva el audio directo (Dolby/DTS por HDMI) para que ExoPlayer pueda
      * aplicar velocidad de reproducción. Se usa solo mientras la velocidad no es 1x.
      */
-    fun createPlayer(policy: PlaybackPolicy, audioOutput: AudioOutputSwitch = AudioOutputSwitch()): ExoPlayer {
+    fun createPlayer(policy: PlaybackPolicy, audioOutput: AudioOutputSwitch = AudioOutputSwitch(), ramTest: Boolean = false): ExoPlayer {
         val codecSelector = MediaCodecSelector { mimeType, secure, tunneling ->
             val infos = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
             if (mimeType == MimeTypes.VIDEO_DOLBY_VISION) {
@@ -86,10 +87,12 @@ class Media3Factory @Inject constructor(
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
+        val factory = if (ramTest) DefaultDataSource.Factory(context, DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(10000).setReadTimeoutMs(30000)) else dataSourceFactory
         return ExoPlayer.Builder(context, renderersFactory)
             .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, LenientExtractorsFactory()))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(factory, LenientExtractorsFactory()))
             .build()
             .also { if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) it.addAnalyticsListener(EventLogger()) }
     }

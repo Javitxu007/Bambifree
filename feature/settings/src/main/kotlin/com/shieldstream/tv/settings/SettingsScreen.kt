@@ -55,6 +55,7 @@ fun SettingsScreen(
     onOpenPhoneConfig: () -> Unit = {},
     onOpenAddons: () -> Unit = {},
     onOpenRequests: () -> Unit = {},
+    onOpenRamTest: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -93,6 +94,7 @@ fun SettingsScreen(
                     onOpenSetup = onOpenSetup,
                     onOpenPhoneConfig = onOpenPhoneConfig,
                     onOpenRequests = onOpenRequests,
+                    onOpenRamTest = onOpenRamTest,
                     showRequests = isAdmin,
                     pendingRequestCount = pendingRequestCount,
                     onLanguage = { language -> viewModel.setLanguage(language) { restartApp(context) } },
@@ -135,6 +137,7 @@ private fun SettingsList(
     onOpenSetup: () -> Unit,
     onOpenPhoneConfig: () -> Unit,
     onOpenRequests: () -> Unit,
+    onOpenRamTest: () -> Unit,
     showRequests: Boolean,
     pendingRequestCount: Int,
     onLanguage: (AppLanguage) -> Unit,
@@ -175,6 +178,11 @@ private fun SettingsList(
                         style = MaterialTheme.typography.bodyLarge,
                         color = SettingsMuted,
                     )
+                }
+            }
+            item {
+                FocusCard(onClick = onOpenRamTest) {
+                    Text("Prueba del motor RAM · Blender CC BY", color = Color.White, style = MaterialTheme.typography.titleLarge)
                 }
             }
             item { SectionTitle(localizedStringResource(StringsR.string.settings_other_services)) }
