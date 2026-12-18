@@ -33,8 +33,8 @@ android {
         applicationId = "com.shieldstream.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 112
-        versionName = "1.1.0-rc2"
+        versionCode = 113
+        versionName = "1.1.0-rc3"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         ndk { abiFilters += "armeabi-v7a" }
 
@@ -77,7 +77,7 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".ramreal"
+            applicationIdSuffix = ".ramlibrary"
             versionNameSuffix = "-pruebas"
             manifestPlaceholders["appLabel"] = "Bambi by Bichu"
         }
@@ -121,6 +121,7 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.okhttp)

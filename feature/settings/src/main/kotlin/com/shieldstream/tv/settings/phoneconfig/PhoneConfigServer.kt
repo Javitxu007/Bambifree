@@ -39,6 +39,7 @@ class PhoneConfigServer @Inject constructor(
     private val texts: Texts,
     private val torrentPlaybackRepository: TorrentPlaybackRepository,
 ) {
+    private val library by lazy { AuthorizedLibrary(context) }
     private var server: LocalServer? = null
     private val _lastConfig = MutableStateFlow<PhoneConfigDto?>(null)
     val lastConfig: StateFlow<PhoneConfigDto?> = _lastConfig.asStateFlow()
@@ -100,6 +101,14 @@ class PhoneConfigServer @Inject constructor(
                     ?: return jsonResponse(Response.Status.NOT_FOUND, mapOf("error" to "diagnostics_not_ready"))
                 return zipResponse(archive)
             }
+            if (session.uri == "/api/library") {
+                if (!authorized(session.headers["authorization"])) return jsonResponse(Response.Status.UNAUTHORIZED, mapOf("error" to "unauthorized"))
+                return when (session.method) {
+                    Method.GET -> jsonResponse(Response.Status.OK, library.summaries())
+                    Method.POST -> updateLibrary(session)
+                    else -> jsonResponse(Response.Status.METHOD_NOT_ALLOWED, mapOf("error" to "method_not_allowed"))
+                }
+            }
             if (session.uri != "/api/config") return jsonResponse(Response.Status.NOT_FOUND, "{\"error\":\"not_found\"}")
             if (!authorized(session.headers["authorization"])) return jsonResponse(Response.Status.UNAUTHORIZED, "{\"error\":\"unauthorized\"}")
             return when (session.method) {
@@ -110,6 +119,25 @@ class PhoneConfigServer @Inject constructor(
                 }
                 Method.PUT -> update(session)
                 else -> jsonResponse(Response.Status.METHOD_NOT_ALLOWED, "{\"error\":\"method_not_allowed\"}")
+            }
+        }
+
+        private fun updateLibrary(session: IHTTPSession): Response {
+            val length = session.headers["content-length"]?.toLongOrNull()
+                ?: return jsonResponse(Response.Status.LENGTH_REQUIRED, mapOf("error" to "length_required"))
+            if (length !in 1..MAX_BODY_BYTES) return jsonResponse(Response.Status.PAYLOAD_TOO_LARGE, mapOf("error" to "too_large"))
+            return try {
+                val body = HashMap<String, String>()
+                session.parseBody(body)
+                val raw = body["postData"] ?: body["content"]?.let(::File)?.readText().orEmpty()
+                val change = json.decodeFromString(LibraryChange.serializer(), raw)
+                jsonResponse(Response.Status.OK, library.apply(change))
+            } catch (_: kotlinx.serialization.SerializationException) {
+                jsonResponse(Response.Status.BAD_REQUEST, mapOf("error" to "Solicitud no válida."))
+            } catch (e: IllegalArgumentException) {
+                jsonResponse(Response.Status.BAD_REQUEST, mapOf("error" to (e.message ?: "Solicitud no válida.")))
+            } catch (_: Exception) {
+                jsonResponse(Response.Status.INTERNAL_ERROR, mapOf("error" to "No se pudo guardar la biblioteca."))
             }
         }
 

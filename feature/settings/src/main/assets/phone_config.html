@@ -7,11 +7,25 @@
 <title>Bambi · Phone configuration</title>
 <style>
 :root{font-family:system-ui,-apple-system,sans-serif;background:#101119;color:#f5f5f7;color-scheme:dark}*{box-sizing:border-box}body{margin:0}main{max-width:860px;margin:auto;padding:28px 18px 56px}.brand{display:flex;align-items:center;gap:14px}.brand-logo{width:72px;height:72px;object-fit:contain;border-radius:14px}header{margin-bottom:24px}h1{font-size:30px;margin:0 0 8px}h2{font-size:21px;margin:0 0 12px}p{color:#a7a9b5;line-height:1.45}.card{background:#1a1c27;border:1px solid #2a2d3d;border-radius:14px;padding:16px;margin:10px 0}.row{display:flex;align-items:center;justify-content:space-between;gap:14px}.grow{flex:1}label{font-weight:600}small,.muted{color:#9699a8}a{color:#75bfff}input[type=password],input[type=url],select{width:100%;margin-top:12px;padding:13px;border-radius:9px;border:1px solid #3b3e50;background:#101119;color:#fff;font:inherit}input:focus,select:focus{outline:2px solid #fff}input[type=checkbox]{width:22px;height:22px;accent-color:#e50914;flex:none}.check{display:flex;align-items:center;gap:12px;cursor:pointer}.key-status{font-size:13px;color:#8bd59c}.key-status.off{color:#f5b83d}.key-actions{display:flex;gap:12px;align-items:center}.link{font-size:14px}button{border:0;border-radius:10px;padding:13px 18px;background:#fff;color:#101119;font-weight:700;font:inherit;cursor:pointer}button.secondary{background:#303344;color:#fff}button.danger{background:#44282e;color:#ffb4b8}button:disabled{opacity:.5}.actions{position:sticky;bottom:0;display:flex;gap:12px;padding:12px 0;background:#101119}.actions button{padding:16px}.actions .primary{flex:1;background:#e50914;color:#fff;box-shadow:0 8px 28px #000}.status{min-height:28px;padding:8px 0;font-weight:600}.error{color:#ff8c91}.success{color:#72db91}.field-error{font-size:14px;margin:10px 0 0}.removal{color:#f5b83d;font-size:14px;margin:12px 0 0}.hidden{display:none}.footer{font-size:13px;margin-top:22px}.wizard{display:flex;justify-content:space-between;align-items:start;gap:18px;margin:26px 0 16px}.wizard h2{margin-bottom:6px}.wizard p{margin:0}.step-counter{white-space:nowrap;color:#f5b83d;font-size:14px}.steps{display:flex;gap:7px;margin-bottom:22px}.step-dot{height:5px;flex:1;border-radius:4px;background:#303344}.step-dot.active{background:#e50914}.completion{text-align:center;padding:36px 22px;margin-top:32px}.checkmark{display:grid;place-items:center;width:68px;height:68px;margin:0 auto 18px;border-radius:50%;background:#46d369;color:#101119;font-size:40px;font-weight:800}.completion h2{margin-bottom:8px}.completion p{margin:0}.section-heading{margin-top:30px}.section-heading p{margin:4px 0 12px}.addon-row{border-top:1px solid #2a2d3d;padding:14px 0;display:grid;gap:10px}.addon-row:first-of-type{border-top:0}.addon-row button{margin-top:4px}.addon-logo{width:40px;height:40px;object-fit:contain;border-radius:8px;flex:none}@media(max-width:520px){main{padding:20px 12px 44px}.row{align-items:flex-start}.key-actions{flex-direction:column;align-items:flex-end}h1{font-size:26px}.card{padding:14px}.wizard{gap:10px}.wizard h2{font-size:20px}}
+#library-form{display:grid;gap:10px}#library-form input:not([type=checkbox]),#library-form textarea{width:100%;padding:12px;border-radius:9px;border:1px solid #3b3e50;background:#101119;color:#fff;font:inherit;resize:vertical}#library-form input:focus,#library-form textarea:focus{outline:2px solid #fff}#library-form label:last-of-type{display:flex;align-items:center;gap:10px;font-weight:400}#library-add{background:#e50914;color:white}#library-items .card{background:#101119}
 </style>
 </head>
 <body><main>
 <header class="brand"><img class="brand-logo" src="/logo.png" alt=""><div><h1>Bambi</h1><p id="subtitle">Phone configuration</p></div></header>
 <div id="status" class="status" role="status" aria-live="polite">Loading…</div>
+<section class="card" id="library-card">
+  <h2>Mi biblioteca de vídeos</h2>
+  <p class="muted">Guarda enlaces propios o autorizados. Añade varias fuentes con el mismo título para elegirlas en el televisor. No necesitas una clave TMDB para esta biblioteca.</p>
+  <form id="library-form">
+    <label for="library-title">Título del vídeo</label><input id="library-title" maxlength="160" required placeholder="Nombre de la película o vídeo">
+    <label for="library-label">Nombre de la fuente</label><input id="library-label" maxlength="100" required placeholder="1080p · Castellano">
+    <label for="library-link">Enlace magnet o HTTP/HTTPS</label><textarea id="library-link" rows="3" maxlength="16384" required autocomplete="off"></textarea>
+    <label><input id="library-authorized" type="checkbox" required> Tengo permiso para reproducir este contenido.</label>
+    <button class="primary" type="submit" id="library-add">Guardar fuente en el televisor</button>
+  </form>
+  <p id="library-status" class="muted" role="status" aria-live="polite"></p>
+  <div id="library-items"></div>
+</section>
 <section id="setup-wizard" class="hidden" aria-label="Setup progress">
   <div class="wizard"><div><h2 id="step-title"></h2><p id="step-intro" class="muted"></p></div><strong id="step-counter" class="step-counter"></strong></div>
   <div id="step-dots" class="steps" aria-hidden="true"></div>
@@ -273,5 +287,38 @@ $('download-diagnostics').addEventListener('click',async()=>{
   }catch(error){message.textContent=error.message==='not_ready'?t.diagnosticsMissing:t.diagnosticsFailed}
   finally{button.disabled=false}
 });
-if(!token)status(t.pairing,'error');else load();
+async function libraryApi(change){
+  const options={headers:{'Authorization':'Bearer '+token,'Cache-Control':'no-cache'}};
+  if(change){options.method='POST';options.headers['Content-Type']='application/json';options.body=JSON.stringify(change)}
+  const response=await fetch('/api/library',options);
+  const body=await response.json();
+  if(!response.ok)throw new Error(body.error||'No se pudo guardar la biblioteca.');
+  return body;
+}
+function renderLibrary(items){
+  const list=$('library-items');list.replaceChildren();
+  if(!items.length){list.append(element('p','muted','Todavía no hay fuentes guardadas.'));return}
+  for(const item of items){
+    const row=element('div','card');
+    row.append(element('strong','',item.title),element('p','muted',item.label+' · '+item.kind));
+    const remove=element('button','secondary','Eliminar');remove.type='button';
+    remove.onclick=async()=>{if(!confirm('¿Eliminar esta fuente?'))return;remove.disabled=true;
+      try{renderLibrary(await libraryApi({removeId:item.id}));setText('library-status','Fuente eliminada.')}
+      catch(e){setText('library-status',e.message);remove.disabled=false}
+    };
+    row.append(remove);list.append(row);
+  }
+}
+async function loadLibrary(){
+  try{renderLibrary(await libraryApi())}catch(e){setText('library-status','Abre el QR del televisor para acceder a tu biblioteca.')}
+}
+$('library-form').addEventListener('submit',async e=>{
+  e.preventDefault();const button=$('library-add');button.disabled=true;
+  try{
+    renderLibrary(await libraryApi({title:$('library-title').value,label:$('library-label').value,link:$('library-link').value,authorized:$('library-authorized').checked}));
+    $('library-link').value='';$('library-label').value='';$('library-authorized').checked=false;
+    setText('library-status','Guardado. Vuelve al televisor y entra en Mi biblioteca.');
+  }catch(e){setText('library-status',e.message)}finally{button.disabled=false}
+});
+if(!token){status(t.pairing,'error');$('library-card').classList.add('hidden')}else{load();loadLibrary()}
 </script></body></html>

@@ -14,6 +14,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import com.shieldstream.tv.settings.phoneconfig.AuthorizedLibrary
+import com.shieldstream.tv.settings.phoneconfig.AuthorizedLibraryEntry
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
@@ -170,7 +175,19 @@ fun AppNavHost(
                     navController.navigate("player") { launchSingleTop = true }
                 } },
                 onOpenLink = { navController.navigate("authorized_link") },
+                onOpenLibrary = { navController.navigate("authorized_library") },
                 onOpenBambi = { navController.popBackStack() },
+            )
+        }
+        composable("authorized_library") { entry ->
+            AuthorizedLibraryScreen(
+                onConfigure = { navController.navigate("phone_config") },
+                onPlay = { record -> if (entry.isVisible()) {
+                    val source = record.playbackSource()
+                    holder.playQueue(listOf(source), record.title + " · " + record.label, fromStart = true)
+                    navController.navigate("player") { launchSingleTop = true }
+                } },
+                onBack = { navController.popBackStack() },
             )
         }
         composable("authorized_link") { entry ->
@@ -431,7 +448,7 @@ private fun ResumeIntroOverlay(
 /** Margen tras la intro antes de bajar los iconos de perfil que falten (que no coincida con la entrada al Inicio). */
 private const val ICON_WARM_DELAY_MS = 8_000L
 
-private val NO_RESUME_INTRO_ROUTES = setOf("intro", "player", "setup", "phone_setup", "profile_loading", "ram_samples", "authorized_link")
+private val NO_RESUME_INTRO_ROUTES = setOf("intro", "player", "setup", "phone_setup", "profile_loading", "ram_samples", "authorized_link", "authorized_library")
 
 private val WATCH_NEXT_INTERRUPT_ROUTES = setOf("details", "player", "settings")
 
@@ -439,7 +456,7 @@ private fun NavBackStackEntry.isVisible() = lifecycle.currentState.isAtLeast(Lif
 
 /** Temporary integration entry; the main Bambi navigation and PlayerScreen remain unchanged. */
 @Composable
-private fun RamSamplesScreen(onPlay: (String) -> Unit, onPlayImported: (String) -> Unit, onOpenLink: () -> Unit, onOpenBambi: () -> Unit) {
+private fun RamSamplesScreen(onPlay: (String) -> Unit, onPlayImported: (String) -> Unit, onOpenLink: () -> Unit, onOpenLibrary: () -> Unit, onOpenBambi: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     val fallback = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri?.scheme == "content") onPlayImported(uri.toString())
@@ -456,7 +473,8 @@ private fun RamSamplesScreen(onPlay: (String) -> Unit, onPlayImported: (String) 
             Text("Bambi by Bichu · reproducción RAM",
                 style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
             Text("Selecciona contenido propio o autorizado. BitTorrent conecta con otros peers.")
-            Button(onClick = onOpenLink, modifier = Modifier.focusRequester(first)) { Text("Abrir enlace magnet o HTTP/HTTPS") }
+            Button(onClick = onOpenLibrary, modifier = Modifier.focusRequester(first)) { Text("Mi biblioteca · elegir vídeo y fuente") }
+            Button(onClick = onOpenLink) { Text("Abrir enlace magnet o HTTP/HTTPS") }
             Button(onClick = {
                 error = null
                 runCatching { picker.launch(arrayOf("*/*")) }.onFailure {
@@ -496,5 +514,55 @@ private fun AuthorizedLinkScreen(onPlay: (com.shieldstream.tv.model.StreamSource
             }, enabled = link.isNotBlank()) { Text("Reproducir") }
             Button(onClick = onBack) { Text("Volver") }
         }
+    }
+}
+
+@Composable
+private fun AuthorizedLibraryScreen(onConfigure: () -> Unit, onPlay: (AuthorizedLibraryEntry) -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val library = remember(context) { AuthorizedLibrary(context) }
+    var entries by remember { mutableStateOf(library.entries()) }
+    var selected by remember { mutableStateOf<String?>(null) }
+    val first = remember { FocusRequester() }
+    // Navigation back from either the phone pairing page or player refreshes the stored sources.
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner, library) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                entries = library.entries()
+                if (selected != null && entries.none { it.title == selected }) selected = null
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    BackHandler(enabled = selected != null) { selected = null }
+    LaunchedEffect(selected) { withFrameNanos { }; runCatching { first.requestFocus() } }
+    val grouped = entries.groupBy { it.title }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 64.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Text(selected ?: "Mi biblioteca", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
+        }
+        item {
+            Button(onClick = { if (selected == null) onConfigure() else selected = null }, modifier = Modifier.focusRequester(first)) {
+                Text(if (selected == null) "Configurar desde el móvil" else "Volver a los vídeos")
+            }
+        }
+        if (selected == null) {
+            if (grouped.isEmpty()) item { Text("Guarda tus vídeos y fuentes escaneando el QR desde el móvil.") }
+            items(grouped.keys.toList(), key = { it }) { title ->
+                Button(onClick = { selected = title }, modifier = Modifier.fillMaxWidth()) {
+                    Text("$title · "+(grouped[title]?.size ?: 0)+" fuentes")
+                }
+            }
+        } else {
+            items(selected?.let { grouped[it] }.orEmpty(), key = { it.id }) { record ->
+                Button(onClick = { onPlay(record) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(record.label + if (com.shieldstream.tv.model.AuthorizedTorrentSources.validMagnet(record.link)) " · P2P" else " · HTTP")
+                }
+            }
+        }
+        item { Button(onClick = { if (selected != null) selected = null else onBack() }) { Text("Volver") } }
     }
 }
