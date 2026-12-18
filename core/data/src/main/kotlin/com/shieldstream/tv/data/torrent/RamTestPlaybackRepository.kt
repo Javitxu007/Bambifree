@@ -43,20 +43,27 @@ class RamTestPlaybackRepository @Inject constructor(
             return withContext(Dispatchers.IO) {
                 val session = synchronized(lock) {
                     active?.let(::closeLocked)
-                    val work = File(context.cacheDir, "ram-test").apply { mkdirs() }
-                    val meta = File.createTempFile("sample-", ".torrent", work)
+                    val root = File(context.cacheDir, "ram-test").apply { mkdirs() }
+                    val work = File.createTempFile("session-", ".dir", root).apply { check(delete() && mkdir()) }
+                    val meta = File(work, asset)
                     try {
                         context.assets.open(asset).use { input -> meta.outputStream().use { input.copyTo(it) } }
+                        val mode = if (asset == "stress.torrent") "stress" else "remote"
+                        if (mode == "stress") {
+                            for (name in listOf("stress-init.mp4", "stress-fragment.mp4", "stress-layout.txt")) {
+                                context.assets.open(name).use { input -> File(work, name).outputStream().use { input.copyTo(it) } }
+                            }
+                        }
                         val executable = File(context.applicationInfo.nativeLibraryDir, "libbambi_ram_lab.so")
                         check(executable.canExecute()) { "Motor RAM ARMv7 no disponible" }
-                        val process = ProcessBuilder(executable.absolutePath, meta.absolutePath, work.absolutePath, "remote")
+                        val process = ProcessBuilder(executable.absolutePath, meta.absolutePath, work.absolutePath, mode)
                             .directory(work).redirectErrorStream(true).start()
                         Session(process, meta, freeMiB()).also {
                             started = it
                             active = it
                         }
                     } catch (e: Throwable) {
-                        meta.delete()
+                        work.deleteRecursively()
                         throw e
                     }
                 }
@@ -117,7 +124,7 @@ class RamTestPlaybackRepository @Inject constructor(
         if (active === session) active = null
         session.ready.completeExceptionally(IOException("Sesión RAM cerrada"))
         session.process.destroy()
-        session.metadata.delete()
+        session.metadata.parentFile?.deleteRecursively()
     }
 
     override suspend fun stopServer() = withContext(Dispatchers.IO) {

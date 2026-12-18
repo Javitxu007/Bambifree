@@ -5,21 +5,24 @@ object RamTestSources {
     const val PROVIDER = "bichu-ram-test"
     const val TEARS = "bichu-cc-tears"
     const val SINTEL = "bichu-cc-sintel"
+    const val STRESS = "bichu-original-stress"
     fun isTest(source: StreamSource): Boolean = asset(source) != null
     fun asset(source: StreamSource): String? =
         if (source.provider != PROVIDER) null else when (source.id) {
             TEARS -> "tears.torrent"
             SINTEL -> "sintel.torrent"
+            STRESS -> "stress.torrent"
             else -> null
         }
     fun make(id: String): StreamSource {
         val tears = id == TEARS
-        require(tears || id == SINTEL)
+        val stress = id == STRESS
+        require(tears || stress || id == SINTEL)
         return StreamSource(
-            id = id, title = if (tears) "Tears of Steel" else "Sintel",
+            id = id, title = if (stress) "Estrés 1080p · 30 min (local)" else if (tears) "Tears of Steel" else "Sintel",
             infoHash = "", fileIdx = null, magnet = "",
-            quality = Quality.UNKNOWN, hdrType = HdrType.SDR,
-            sizeBytes = (if (tears) 482L else 123L) * 1024 * 1024,
+            quality = if (stress) Quality.FHD_1080 else Quality.UNKNOWN, hdrType = HdrType.SDR,
+            sizeBytes = if (stress) 3_600_000_000L else (if (tears) 482L else 123L) * 1024 * 1024,
             seeders = null, isCached = false, provider = PROVIDER,
         )
     }

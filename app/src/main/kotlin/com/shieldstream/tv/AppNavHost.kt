@@ -427,6 +427,7 @@ private fun RamSamplesScreen(onPlay: (String) -> Unit, onOpenBambi: () -> Unit) 
             Text("Películas de Blender Foundation · Creative Commons BY 3.0")
             Button(onClick = { onPlay(RamTestSources.TEARS) }, modifier = Modifier.focusRequester(first)) { Text("Tears of Steel") }
             Button(onClick = { onPlay(RamTestSources.SINTEL) }) { Text("Sintel") }
+            Button(onClick = { onPlay(RamTestSources.STRESS) }) { Text("Estrés local · 1080p / 30 min / 3+ GB") }
             Button(onClick = onOpenBambi) { Text("Abrir interfaz Bambi") }
         }
     }

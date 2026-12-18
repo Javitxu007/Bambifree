@@ -3,12 +3,14 @@ package main
 
 import (
     "context"
+    "encoding/binary"
     "fmt"
     "io"
     "log"
     "net"
     "net/http"
     "os"
+    "path/filepath"
     "runtime"
     "runtime/debug"
     "strings"
@@ -25,7 +27,7 @@ import (
 const pieceSize = 512 << 10
 const budget = 32 << 20
 
-type localSeed struct { f *os.File; size int64 }
+type localSeed struct { f io.ReaderAt; size int64 }
 func (s localSeed) OpenTorrent(*metainfo.Info, metainfo.Hash) (storage.TorrentImpl, error) {
     return s, nil
 }
@@ -41,6 +43,59 @@ func (s seedPiece) WriteAt([]byte,int64) (int,error) { return 0, fmt.Errorf("rea
 func (s seedPiece) MarkComplete() error { return nil }
 func (s seedPiece) MarkNotComplete() error { return fmt.Errorf("fixture hash mismatch") }
 func (s seedPiece) Completion() storage.Completion { return storage.Completion{Complete:true, Ok:true} }
+
+// Read-only fragmented MP4 generated virtually from a small original test segment.
+// Only the two timestamp fields change between fragments. No multi-GB disk file is created.
+type virtualVideo struct {
+    head, fragment []byte
+    seq, timeoff, count int
+    duration uint64
+}
+func (v *virtualVideo) size() int64 { return int64(len(v.head)) + int64(v.count)*int64(len(v.fragment)) }
+func loadVirtual(dir string) (*virtualVideo,error) {
+    var v virtualVideo
+    var e error
+    if v.head,e=os.ReadFile(filepath.Join(dir,"stress-init.mp4")); e!=nil { return nil,e }
+    if v.fragment,e=os.ReadFile(filepath.Join(dir,"stress-fragment.mp4")); e!=nil { return nil,e }
+    layout,e:=os.ReadFile(filepath.Join(dir,"stress-layout.txt"))
+    if e!=nil { return nil,e }
+    if n,e:=fmt.Sscan(string(layout),&v.seq,&v.timeoff,&v.count,&v.duration); n!=4 || e!=nil { return nil,fmt.Errorf("invalid stress layout") }
+    if len(v.head)>1<<20 || len(v.fragment)>8<<20 || len(v.fragment)<64 ||
+        v.seq<0 || v.seq>len(v.fragment)-4 || v.timeoff<0 || v.timeoff>len(v.fragment)-8 ||
+        v.count!=900 || v.duration!=180000 || v.size()<2<<30 || v.size()>5<<30 {
+        return nil,fmt.Errorf("invalid stress sample")
+    }
+    return &v,nil
+}
+func overlapPatch(dst []byte, off, pos int, patch []byte) {
+    start:=pos
+    if off>start {start=off}
+    end:=pos+len(patch)
+    if off+len(dst)<end { end=off+len(dst) }
+    if start<end { copy(dst[start-off:end-off],patch[start-pos:end-pos]) }
+}
+func (v *virtualVideo) ReadAt(p []byte, off int64) (int,error) {
+    if off<0 { return 0,fmt.Errorf("negative offset") }
+    total:=0
+    for len(p)>0 && off<v.size() {
+        if off<int64(len(v.head)) {
+            n:=copy(p,v.head[int(off):]); total+=n; off+=int64(n); p=p[n:];continue
+        }
+        offset:=off-int64(len(v.head))
+        index:=offset/int64(len(v.fragment))
+        local:=int(offset%int64(len(v.fragment)))
+        n:=copy(p,v.fragment[local:])
+        var seq [4]byte
+        var stamp [8]byte
+        binary.BigEndian.PutUint32(seq[:],uint32(index+1))
+        binary.BigEndian.PutUint64(stamp[:],uint64(index)*v.duration)
+        overlapPatch(p[:n],local,v.seq,seq[:])
+        overlapPatch(p[:n],local,v.timeoff,stamp[:])
+        total+=n;off+=int64(n);p=p[n:]
+    }
+    if len(p)>0 { return total,io.EOF }
+    return total,nil
+}
 
 func newClient(dir string, backing storage.ClientImpl, seeding, remote bool) (*torrent.Client,error) {
     c := torrent.NewDefaultClientConfig()
@@ -71,8 +126,9 @@ func newClient(dir string, backing storage.ClientImpl, seeding, remote bool) (*t
 }
 
 func main() {
-    if len(os.Args) != 3 && (len(os.Args) != 4 || os.Args[3] != "remote") { log.Fatal("expected fixture or licensed metainfo, private directory, optional remote") }
-    remote := len(os.Args) == 4
+    if len(os.Args) != 3 && (len(os.Args) != 4 || (os.Args[3] != "remote" && os.Args[3] != "stress")) { log.Fatal("expected fixture or licensed metainfo, private directory, optional remote/stress") }
+    remote := len(os.Args) == 4 && os.Args[3] == "remote"
+    stress := len(os.Args) == 4 && os.Args[3] == "stress"
     // A soft Go limit plus an independent emergency exit in the metrics loop.
     // Neither metric is a hard bound on the total Android process.
     debug.SetMemoryLimit(192 << 20)
@@ -87,6 +143,19 @@ func main() {
     if remote {
         meta, err = metainfo.LoadFromFile(fixture)
         if err != nil { log.Fatal(err) }
+    } else if stress {
+        virtual, e := loadVirtual(filepath.Dir(fixture))
+        if e != nil { log.Fatal(e) }
+        meta, e = metainfo.LoadFromFile(fixture)
+        if e != nil { log.Fatal(e) }
+        info,e:=meta.UnmarshalInfo()
+        if e!=nil || info.Length!=virtual.size() || info.PieceLength!=pieceSize { log.Fatal("stress metadata mismatch") }
+        seeder,err=newClient(dir,localSeed{virtual,virtual.size()},true,false)
+        if err!=nil { log.Fatal(err) }
+        defer seeder.Close()
+        seed,e:=seeder.AddTorrent(meta)
+        if e!=nil { log.Fatal(e) }
+        if seed.BytesCompleted()!=virtual.size() { log.Fatal("stress seeder incomplete") }
     } else {
         f, e := os.Open(fixture)
         if e != nil { log.Fatal(e) }
