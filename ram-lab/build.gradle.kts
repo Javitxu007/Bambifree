@@ -6,11 +6,11 @@ android {
     namespace = "com.shieldstream.ramlab"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.shieldstream.ramlab"
+        applicationId = "com.shieldstream.ramlab.network"
         minSdk = 23
         targetSdk = 34
         versionCode = 1
-        versionName = "0.1"
+        versionName = "0.2-network"
         ndk { abiFilters += "armeabi-v7a" }
     }
     compileOptions {
