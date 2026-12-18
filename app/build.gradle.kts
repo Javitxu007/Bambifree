@@ -72,7 +72,7 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-pruebas"
-            manifestPlaceholders["appLabel"] = "Bambi (pruebas)"
+            manifestPlaceholders["appLabel"] = "Bambi by Bichu"
         }
         release {
             isMinifyEnabled = false
@@ -86,7 +86,7 @@ android {
             isDebuggable = false
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-benchmark"
-            manifestPlaceholders["appLabel"] = "Bambi (benchmark)"
+            manifestPlaceholders["appLabel"] = "Bambi by Bichu (benchmark)"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"
         }
