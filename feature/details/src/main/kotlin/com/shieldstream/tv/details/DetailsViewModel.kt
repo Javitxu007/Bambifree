@@ -619,26 +619,10 @@ class DetailsViewModel @Inject constructor(
                     brokenSources = brokenSources,
                 )
             }
-            // Lo que el servicio activo ya tiene listo, para marcar ⚡ las fuentes de los buscadores propios. Los
-            // buscadores van llegando poco a poco: se pregunta solo por los torrents nuevos de cada tanda.
-            val checkedHashes = HashSet<String>()
-            val debridCached = HashSet<String>()
+            // RAM/direct links do not use debrid cache queries.
             catalogRepository.getStreams(c.details.item, episode)
                 .map { result ->
-                    val unchecked = result.sources.filter { it.resolveUrl == null }.map { it.infoHash.lowercase() }
-                        .filter { it !in checkedHashes }.distinct()
-                    if (unchecked.isNotEmpty()) {
-                        checkedHashes += unchecked
-                        val ready = runCatching { debridCache.cachedAmong(unchecked) }
-                            .onFailure { android.util.Log.w("Details", "Caché del debrid: ${it.message}") }
-                            .getOrDefault(emptySet())
-                        debridCached += ready
-                        android.util.Log.i("Details", "Caché del debrid: ${ready.size} listos de ${unchecked.size} torrents nuevos")
-                    }
-                    val knownCached = debridCached + result.sources.filter { it.isCached }.map { it.infoHash.lowercase() }
-                    val enriched = result.sources.map {
-                        if (it.resolveUrl == null) it.copy(isCached = it.infoHash.lowercase() in knownCached) else it
-                    }
+                    val enriched = result.sources.map { it.copy(isCached = false) }
                     result to prioritizeSourcesUseCase(
                         enriched,
                         capabilities.supportedHdr,

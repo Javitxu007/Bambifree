@@ -116,7 +116,7 @@ class PlayerViewModel @Inject constructor(
     private val playbackSnapshot = holder.playback.value
     private val queueSnapshot = playbackSnapshot?.sources.orEmpty()
     private val mediaSnapshot = playbackSnapshot?.media
-    val isRamTest = queueSnapshot.isNotEmpty() && queueSnapshot.all(AuthorizedTorrentSources::isRamSource)
+    val isRamTest = queueSnapshot.any(AuthorizedTorrentSources::isRamSource)
     fun ramDiagnostics(): String? = torrentPlaybackRepository.currentDiagnostics()
     val title: StateFlow<String> = MutableStateFlow(playbackSnapshot?.label.orEmpty()).asStateFlow()
 
@@ -176,9 +176,9 @@ class PlayerViewModel @Inject constructor(
     private val autoSkipIntro: StateFlow<Boolean> = settings.autoSkipIntro.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     // --- Castellano de verdad ---------------------------------------------------------------------------
-    private val isManualLink = queueSnapshot.isNotEmpty() && queueSnapshot.all(AuthorizedTorrentSources::isDirect)
-    private val spanishOnly = !isRamTest && !isManualLink && profiles.active.value.spanishOnlySources
-    private val spanishFirst = !isRamTest && !isManualLink && (profiles.active.value.spanishFirst || spanishOnly)
+    private val isManualLink = queueSnapshot.isNotEmpty() && queueSnapshot.all { AuthorizedTorrentSources.isDirect(it) || AuthorizedTorrentSources.isManualRamSource(it) }
+    private val spanishOnly = !isManualLink && profiles.active.value.spanishOnlySources
+    private val spanishFirst = !isManualLink && (profiles.active.value.spanishFirst || spanishOnly)
     private val subtitlePreference = profiles.active.value.subtitlePreference
     /** Clave estable del título para recordar audio/subtítulos (la misma en todos los episodios). */
     // Misma clave para todos los episodios: el IMDb de la serie o, si falta, su título (la etiqueta incluye el episodio).
@@ -292,6 +292,8 @@ class PlayerViewModel @Inject constructor(
 
     private fun onSourceReady(event: SourceResolutionEvent.Ready) {
         trace("source_resolved", "attempt=${event.index + 1}")
+        // A fallback to a direct link must release the previous local session.
+        resolvedUrl?.takeIf { it != event.url }?.let(torrentPlaybackRepository::releaseSession)
         resolvedUrl = event.url
         embeddedSource = event.source.takeIf {
             event.url.startsWith("http://127.0.0.1:") && (AuthorizedTorrentSources.isRamSource(it) ||

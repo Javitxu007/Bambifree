@@ -14,6 +14,7 @@ import (
     "runtime"
     "runtime/debug"
     "strings"
+    "strconv"
     "time"
 
     "github.com/anacrolix/torrent"
@@ -137,12 +138,28 @@ func (s guardedStorage) OpenTorrent(info *metainfo.Info, hash metainfo.Hash) (st
     return s.Storage.OpenTorrent(info,hash)
 }
 
+func isVideo(f *torrent.File) bool {
+    name := strings.ToLower(f.Path())
+    return f.Length() > 0 && (strings.HasSuffix(name,".mp4") || strings.HasSuffix(name,".mkv") || strings.HasSuffix(name,".mov") || strings.HasSuffix(name,".m4v"))
+}
+
 func main() {
-    if len(os.Args) != 3 && (len(os.Args) != 4 || (os.Args[3] != "remote" && os.Args[3] != "stress" && os.Args[3] != "magnet" && os.Args[3] != "magnet-local")) { log.Fatal("expected fixture or licensed metainfo, private directory, optional remote/stress") }
-    magnet := len(os.Args) == 4 && os.Args[3] == "magnet"
-    magnetLocal := len(os.Args) == 4 && os.Args[3] == "magnet-local"
-    remote := len(os.Args) == 4 && (os.Args[3] == "remote" || magnet)
-    stress := len(os.Args) == 4 && os.Args[3] == "stress"
+    if len(os.Args) < 3 || len(os.Args) > 5 { log.Fatal("expected metadata, work directory and mode") }
+    mode := ""
+    if len(os.Args) >= 4 { mode = os.Args[3] }
+    if mode != "" && mode != "remote" && mode != "stress" && mode != "magnet" && mode != "magnet-local" { log.Fatal("invalid mode") }
+    strictFile := len(os.Args) == 5
+    fileIndex := -1
+    if strictFile {
+        if mode != "magnet" && mode != "magnet-local" { log.Fatal("invalid file selection mode") }
+        idx,e := strconv.Atoi(os.Args[4])
+        if e != nil || idx < -1 || idx > 4095 { log.Fatal("invalid file selection") }
+        fileIndex = idx
+    }
+    magnet := mode == "magnet"
+    magnetLocal := mode == "magnet-local"
+    remote := mode == "remote" || magnet
+    stress := mode == "stress"
     // A soft Go limit plus an independent emergency exit in the metrics loop.
     // Neither metric is a hard bound on the total Android process.
     debug.SetMemoryLimit(192 << 20)
@@ -229,10 +246,24 @@ func main() {
     cache.SetTorrent(tor)
     if !remote && !magnetLocal { tor.AddPeers([]torrent.Peer{{IP:net.IPv4(127,0,0,1),Port:seeder.LocalPort()}}) }
     var media *torrent.File
-    for _, f := range tor.Files() {
-        name := strings.ToLower(f.Path())
-        if !(strings.HasSuffix(name,".mp4") || strings.HasSuffix(name,".mkv") || strings.HasSuffix(name,".mov") || strings.HasSuffix(name,".m4v")) { continue }
-        if media == nil || f.Length() > media.Length() { media = f }
+    files := tor.Files()
+    if strictFile && fileIndex >= 0 {
+        if fileIndex >= len(files) || !isVideo(files[fileIndex]) {
+            fmt.Println("FAIL file selection invalid")
+            log.Fatal("requested file is not a compatible video")
+        }
+        media = files[fileIndex]
+    } else {
+        count := 0
+        for _, f := range files {
+            if !isVideo(f) { continue }
+            count++
+            if media == nil || f.Length() > media.Length() { media = f }
+        }
+        if strictFile && count != 1 {
+            fmt.Println("FAIL file selection ambiguous")
+            log.Fatal("catalog source did not identify one video")
+        }
     }
     if media == nil || media.Length() <= 0 { fmt.Println("FAIL no compatible video"); log.Fatal("no compatible video in metadata") }
     fmt.Printf("SOURCE %s (%d MiB)\n", media.Path(), media.Length()>>20)

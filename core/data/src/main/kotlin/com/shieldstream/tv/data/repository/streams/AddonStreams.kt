@@ -10,6 +10,8 @@ import com.shieldstream.tv.domain.SettingsRepository
 import com.shieldstream.tv.domain.SourceProvider
 import com.shieldstream.tv.model.CatalogItem
 import com.shieldstream.tv.model.StreamSource
+import com.shieldstream.tv.model.AuthorizedTorrentSources
+import kotlinx.coroutines.CancellationException
 import com.shieldstream.tv.network.api.TorrentioApi
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.Texts
@@ -35,9 +37,15 @@ internal class AddonStreams(
         bases.map { base ->
             val label = addonLabel(base, bases.size)
             async {
-                runCatching { streams(base, item, type, streamId, label = label) }
-                    .onFailure { Log.w("Catalog", "Addon $label falló (${it.javaClass.simpleName})") }
-                    .getOrDefault(emptyList())
+                try {
+                    streams(base, item, type, streamId, label = label, authorized = true)
+                        .map { it.copy(id = "${base.hashCode()}:${it.id}") }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("Catalog", "Addon $label falló (${e.javaClass.simpleName})")
+                    emptyList()
+                }
             }
         }.awaitAll().flatten()
     }
@@ -71,6 +79,7 @@ internal class AddonStreams(
         streamId: String,
         label: String = texts.get(StringsR.string.data_the_stremio_addon),
         directLinks: Boolean = true,
+        authorized: Boolean = false,
     ): List<StreamSource> {
         val streams = titles.withoutOtherShows(torrentio.streamsAt("$base/stream/$type/$streamId.json").streams, item)
         streams.firstOrNull { it.isDebridError() }?.let { error(debridErrorMessage(it.title, label, texts)) }
@@ -79,33 +88,8 @@ internal class AddonStreams(
             // Never send Debrid resolver URLs to the local torrent engine or the player.
             if (url?.contains("/resolve/", ignoreCase = true) == true) return@mapNotNull null
 
-            val directLink = url?.takeIf {
-                directLinks && (it.startsWith("https://") || it.startsWith("http://"))
-            }
-            if (directLink != null) {
-                val hash = s.infoHash ?: "aio%08x".format(directLink.hashCode())
-                return@mapNotNull s.copy(infoHash = hash).toStreamSource(item)?.copy(
-                    directUrl = directLink,
-                    resolveUrl = null,
-                    debrid = null,
-                    isCached = s.name.contains("⚡") || s.name.contains("+]"),
-                )
-            }
-
-            // Torrentio/Peerflix usually return infoHash + fileIdx, not an HTTP URL.
-            // Preserve those results so ResolveStreamUseCase can hand them to the
-            // on-device torrent engine instead of silently dropping every magnet.
-            val hash = s.infoHash
-            val isMagnet = url == null || url.startsWith("magnet:", ignoreCase = true)
-            if (directLinks && isMagnet && hash?.matches(Regex("(?i)^[a-f0-9]{40}$")) == true) {
-                return@mapNotNull s.toStreamSource(item)?.copy(
-                    directUrl = null,
-                    resolveUrl = null,
-                    debrid = null,
-                    isCached = s.name.contains("⚡") || s.name.contains("+]"),
-                )
-            }
-            null
+            if (!authorized || !directLinks) return@mapNotNull null
+            s.toAuthorizedAddonSource(item, label)
         }
     }
 

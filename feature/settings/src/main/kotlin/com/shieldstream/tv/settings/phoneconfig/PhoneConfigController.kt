@@ -158,7 +158,7 @@ class PhoneConfigController @Inject constructor(
                         required = service.required,
                     )
                 },
-            providerGroups = SourceProvider.entries
+            providerGroups = SourceProvider.entries.filter { it == SourceProvider.AIOSTREAMS }
                 .groupBy { texts.get(it.sectionResource) }
                 .map { (title, group) ->
                     PhoneProviderGroupDto(
@@ -191,7 +191,7 @@ class PhoneConfigController @Inject constructor(
     ): PhoneConfigUpdateResult {
         val debrid = settings.debridService.first()
         val providers = request.providers.map { it.toEnum<SourceProvider>() }.toSet()
-        require(providers.isNotEmpty()) { texts.get(StringsR.string.settings_phone_config_source_required) }
+        // A fresh configuration may not have any addon yet.
         require(request.keys.map { it.service }.distinct().size == request.keys.size) {
             texts.get(StringsR.string.settings_phone_config_invalid_request)
         }
@@ -299,7 +299,7 @@ class PhoneConfigController @Inject constructor(
         if (request.addons.any { !it.test }) {
             apiKeys.set(ApiService.AIOSTREAMS, StremioAddons.serialize(updatedAddons))
         }
-        settings.setSourceProviders(providers)
+        settings.setSourceProviders(if (updatedAddons.isNotEmpty()) setOf(SourceProvider.AIOSTREAMS) else providers.intersect(setOf(SourceProvider.AIOSTREAMS)))
         settings.setLightweightUi(request.lightweightUi)
         settings.setExperimentalSubtitleSync(request.experimentalSubtitleSync)
         settings.setAutoNextEpisode(request.autoNextEpisode)

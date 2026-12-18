@@ -17,6 +17,7 @@ data class TorrentioStreamDto(
     val behaviorHints: TorrentioBehaviorHintsDto? = null,
     val availability: Int? = null,
     val url: String? = null,
+    val sources: List<String>? = null,
 )
 
 @Serializable

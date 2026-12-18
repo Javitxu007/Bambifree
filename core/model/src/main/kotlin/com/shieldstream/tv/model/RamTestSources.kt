@@ -28,7 +28,7 @@ object RamTestSources {
     }
 }
 
-/** Explicitly selected local metadata; never constructed by catalog providers. */
+/** Explicit local sources and sources from user-configured compatible addons. */
 object AuthorizedTorrentSources {
     private const val PROVIDER = "bichu-authorized-file"
     private const val MAGNET_PROVIDER = "bichu-authorized-magnet"
@@ -36,8 +36,9 @@ object AuthorizedTorrentSources {
     fun isImported(source: StreamSource): Boolean =
         source.provider == PROVIDER && source.localTorrentUri?.startsWith("content://") == true
     fun isMagnet(source: StreamSource): Boolean =
-        source.provider == MAGNET_PROVIDER && validMagnet(source.magnet) && source.directUrl == null
+        (source.provider == MAGNET_PROVIDER || source.authorizedAddon) && validMagnet(source.magnet) && source.directUrl == null
     fun isDirect(source: StreamSource): Boolean = source.provider == URL_PROVIDER && source.directUrl?.let(::validDirectUrl) == true
+    fun isManualRamSource(source: StreamSource): Boolean = !source.authorizedAddon && isRamSource(source)
     fun isRamSource(source: StreamSource): Boolean = RamTestSources.isTest(source) || isImported(source) || isMagnet(source)
     fun validMagnet(link: String): Boolean {
         if (link.length > 16384 || !link.startsWith("magnet:?") || link.any { it.isWhitespace() || it.isISOControl() }) return false
@@ -45,6 +46,13 @@ object AuthorizedTorrentSources {
             ?: return false
         val decoded = runCatching { java.net.URLDecoder.decode(xt, "UTF-8") }.getOrNull() ?: return false
         return decoded.matches(Regex("urn:btih:(?:[0-9a-fA-F]{40}|[A-Z2-7]{32})"))
+    }
+    /** V1 hexadecimal info hash used in standard addon stream responses. */
+    fun hexInfoHash(link: String): String? {
+        if (!validMagnet(link)) return null
+        val xt = link.substringAfter('?').split('&').firstOrNull { it.startsWith("xt=") }?.substringAfter('=') ?: return null
+        return runCatching { java.net.URLDecoder.decode(xt, "UTF-8") }.getOrNull()
+            ?.removePrefix("urn:btih:")?.takeIf { it.matches(Regex("[a-fA-F0-9]{40}")) }?.lowercase()
     }
     fun validDirectUrl(link: String): Boolean {
         if (link.length > 16384 || link.any { it.isWhitespace() || it.isISOControl() }) return false

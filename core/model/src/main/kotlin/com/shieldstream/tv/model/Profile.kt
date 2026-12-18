@@ -8,7 +8,7 @@ data class Profile(
     val pinHash: String? = null,
     val kids: Boolean = false,
     val spanishFirst: Boolean = kids || !Lang.isEnglish,
-    val spanishOnlySources: Boolean = kids,
+    val spanishOnlySources: Boolean = true,
     val hiddenCategories: Set<String> = Category.DEFAULT_HIDDEN,
     val subtitlePreference: SubtitlePreference = SubtitlePreference.OFF,
     val subtitleAppearance: SubtitleAppearance = SubtitleAppearance(),

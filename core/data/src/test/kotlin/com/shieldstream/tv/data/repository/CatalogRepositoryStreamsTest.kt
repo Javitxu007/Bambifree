@@ -13,6 +13,12 @@ import com.shieldstream.tv.network.api.TmdbApi
 import com.shieldstream.tv.network.api.TorrentioApi
 import com.shieldstream.tv.strings.Texts
 import io.mockk.coVerify
+import io.mockk.coEvery
+import com.shieldstream.tv.model.AuthorizedTorrentSources
+import com.shieldstream.tv.network.dto.TorrentioStreamDto
+import com.shieldstream.tv.network.dto.TorrentioStreamResponse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +65,31 @@ class CatalogRepositoryStreamsTest {
         assertTrue(result.pending.isEmpty())
         coVerify(exactly = 0) { torrentio.streamsWithConfig(any(), any(), any()) }
         coVerify(exactly = 0) { torrentio.postJson("https://api.knaben.org/v1", any()) }
+    }
+
+    @Test
+    fun `configured addon maps exact file index and direct sources into the normal catalog`() = runTest {
+        val hash = "a".repeat(40)
+        every { settings.sourceProviders } returns MutableStateFlow(setOf(SourceProvider.AIOSTREAMS))
+        every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns "https://example.org/manifest.json"
+        coEvery { torrentio.streamsAt("https://example.org/stream/movie/tt1234567.json") } returns TorrentioStreamResponse(
+            listOf(
+                TorrentioStreamDto(name="Castellano",title="Example Movie 1080p",infoHash=hash,fileIdx=2,sources=listOf("tracker:https://example.org/announce")),
+                TorrentioStreamDto(name="Castellano",title="Example Movie 720p",infoHash=hash,fileIdx=3),
+                TorrentioStreamDto(name="Castellano",title="Example Movie",url="https://example.org/own.mp4"),
+                TorrentioStreamDto(name="Castellano",url="https://example.org/resolve/blocked"),
+            )
+        )
+        val result = repository.getStreams(item).toList().last().sources
+        assertEquals(3,result.size)
+        val torrent = result.first { it.fileIdx == 2 }
+        assertTrue(AuthorizedTorrentSources.isRamSource(torrent))
+        assertTrue(torrent.authorizedAddon)
+        assertTrue(torrent.magnet.contains("tr="))
+        assertTrue(torrent.advertisesSpanishAudio)
+        assertTrue(result.any { it.fileIdx == 3 && AuthorizedTorrentSources.isRamSource(it) })
+        assertTrue(result.any { it.directUrl == "https://example.org/own.mp4" })
+        assertFalse(result.any { it.resolveUrl != null })
     }
 
     private val item = CatalogItem(

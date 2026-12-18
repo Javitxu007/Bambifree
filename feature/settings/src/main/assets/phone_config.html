@@ -134,6 +134,7 @@ function renderAddonsCard(){
   const top=element('div','row'),heading=element('div','grow');
   heading.append(element('label','',t.addons));
   top.append(heading,element('div','key-status',config.addons.length+' / '+t.addons));card.append(top);
+  card.append(element("p","muted","Añade únicamente manifests de servicios que ofrezcan contenido propio o autorizado. No requiere servicios de pago."));
   if(!config.addons.length&&!addonChanges.length)card.append(element('p','muted',t.noAddons));
   for(const addon of config.addons){
     const index=addonChanges.findIndex(change=>change.id===addon.id),change=index>=0?addonChanges[index]:null;
@@ -200,7 +201,7 @@ function render(){
   for(const option of config.debridOptions){const el=document.createElement('option');el.value=option.id;el.textContent=option.title;el.selected=option.id===config.debrid;select.append(el)}
   select.onchange=()=>{config.debrid=select.value;render()};
   const keys=$('keys');keys.replaceChildren();for(const key of visibleKeys())keys.append(renderKeyCard(key));
-  if(!config.setup)keys.append(renderAddonsCard());
+  if(!config.setup||setupStep===3)keys.append(renderAddonsCard());
   const providers=$('providers');providers.replaceChildren();
   config.providerGroups.forEach((group,index)=>{
     const card=element('label','card check'),input=document.createElement('input');input.type='checkbox';input.checked=group.enabled;input.dataset.group=index;
@@ -261,6 +262,7 @@ $('form').addEventListener('submit',async event=>{
     const card=document.querySelector(`[data-service="${setupInfo().service}"]`);if(card)card.append(element('p','field-error',t.keyRequired));
     setText('form-error',t.keyRequired);return;
   }
+  if(addonChanges.some(change=>!change.test&&!change.remove)&&!confirm("¿Confirmas que los addons añadidos ofrecen contenido que tienes autorización para reproducir?"))return;
   saving=true;$('save').disabled=true;$('back').disabled=true;status(t.saving);
   const body=payload(),savedServices=body.keys.map(change=>change.service),testingOnly=body.addons.length>0,lastSetupStep=config.setup&&setupStep===3;
   try{

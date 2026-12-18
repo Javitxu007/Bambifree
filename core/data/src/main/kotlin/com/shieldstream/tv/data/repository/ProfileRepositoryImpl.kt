@@ -88,7 +88,7 @@ class ProfileRepositoryImpl @Inject constructor(
     private fun load(): List<Profile> {
         val legacy = context.getSharedPreferences(AppLanguage.PREFS, Context.MODE_PRIVATE)
         val spanishFirst = legacy.getBoolean("spanish_first", !Lang.isEnglish)
-        val spanishOnly = legacy.getBoolean("spanish_only_sources", false)
+        val spanishOnly = legacy.getBoolean("spanish_only_sources", true)
         val hiddenCategories = legacy.getStringSet("hidden_categories", emptySet()).orEmpty().toSet()
             .ifEmpty { Category.DEFAULT_HIDDEN }
         val stored = prefs.getString(KEY_LIST, null)?.let { raw ->

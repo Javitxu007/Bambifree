@@ -90,8 +90,9 @@ class RamTestPlaybackRepository @Inject constructor(
                         }
                         val executable = File(context.applicationInfo.nativeLibraryDir, "libbambi_ram_lab.so")
                         check(executable.canExecute()) { "Motor RAM ARMv7 no disponible" }
-                        val process = ProcessBuilder(executable.absolutePath, meta.absolutePath, work.absolutePath, mode)
-                            .directory(work).redirectErrorStream(true).start()
+                        val command = mutableListOf(executable.absolutePath, meta.absolutePath, work.absolutePath, mode)
+                        if (source.authorizedAddon && magnet) command.add((source.fileIdx ?: -1).toString())
+                        val process = ProcessBuilder(command).directory(work).redirectErrorStream(true).start()
                         Session(process, meta, freeMiB()).also {
                             started = it
                             active = it
@@ -142,6 +143,7 @@ class RamTestPlaybackRepository @Inject constructor(
                                     line.contains("no remote data") -> "Sin datos P2P en 100 segundos"
                                     line.contains("unsupported metadata") -> "Metadatos torrent incompatibles"
                                     line.contains("no compatible video") -> "No se encontró un vídeo compatible"
+                                    line.contains("file selection") -> "Esta fuente no identifica un archivo de vídeo inequívoco; prueba otra."
                                     else -> "Motor detenido por protección de memoria"
                                 }
                                 session.ready.completeExceptionally(IOException(message))
