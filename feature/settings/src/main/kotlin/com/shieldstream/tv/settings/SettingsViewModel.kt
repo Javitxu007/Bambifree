@@ -4,6 +4,7 @@ import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.Texts
 import com.shieldstream.tv.strings.sectionResource
 import com.shieldstream.tv.domain.SourceProvider
+import com.shieldstream.tv.domain.OpenCatalogProviders
 import com.shieldstream.tv.model.Lang
 import com.shieldstream.tv.model.AppLanguage
 import androidx.lifecycle.ViewModel
@@ -213,6 +214,13 @@ class SettingsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val disabledAddons = settings.disabledAddonIds.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
     val openMovies = settings.openMoviesEnabled.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    fun toggleOpenCatalogGroup(group: Set<SourceProvider>) {
+        viewModelScope.launch {
+            val current = settings.sourceProviders.first()
+            settings.setSourceProviders(OpenCatalogProviders.toggle(current, group))
+        }
+    }
+
     fun toggleAddonProvider(id: String) {
         viewModelScope.launch {
             val current = settings.disabledAddonIds.first()

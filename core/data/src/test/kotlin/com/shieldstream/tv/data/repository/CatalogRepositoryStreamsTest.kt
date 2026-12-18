@@ -118,6 +118,25 @@ class CatalogRepositoryStreamsTest {
     }
 
     @Test
+    fun `preconfigured finder accepts only the official open torrent hash`() = runTest {
+        val imdb = "tt2285752"
+        org.junit.Assume.assumeTrue(com.shieldstream.tv.data.repository.streams.VerifiedOpenHashes.byImdb.containsKey(imdb))
+        val hash = checkNotNull(com.shieldstream.tv.data.repository.streams.VerifiedOpenHashes.byImdb[imdb])
+        every { settings.sourceProviders } returns MutableStateFlow(setOf(SourceProvider.TORRENTIO))
+        coEvery { torrentio.streamsAt("https://torrentio.strem.fun/stream/movie/$imdb.json") } returns TorrentioStreamResponse(
+            listOf(
+                TorrentioStreamDto(title="Tears of Steel",infoHash=hash,fileIdx=0),
+                TorrentioStreamDto(title="Unverified",infoHash="f".repeat(40),fileIdx=0),
+            )
+        )
+        val sources = repository.getStreams(item.copy(imdbId = imdb, title = "Tears of Steel")).toList().last().sources
+        val found = sources.filter { it.provider == "Torrentio" }
+        assertEquals(1, found.size)
+        assertEquals(hash, found.single().infoHash)
+        assertTrue(AuthorizedTorrentSources.isRamSource(found.single()))
+    }
+
+    @Test
     fun `switching an addon off stops its requests`() = runTest {
         val manifest = "https://example.org/manifest.json"
         every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns manifest

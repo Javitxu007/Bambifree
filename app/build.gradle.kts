@@ -33,8 +33,8 @@ android {
         applicationId = "com.shieldstream.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 117
-        versionName = "1.1.0-rc7"
+        versionCode = 118
+        versionName = "1.1.0-rc8"
         manifestPlaceholders["appLabel"] = "@string/app_name"
         ndk { abiFilters += "armeabi-v7a" }
 
@@ -77,7 +77,7 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".ramcatalog7"
+            applicationIdSuffix = ".ramcatalog8"
             versionNameSuffix = "-pruebas"
             manifestPlaceholders["appLabel"] = "Bambi by Bichu"
         }

@@ -1,4 +1,4 @@
-name: Bambi by Bichu RAM RC7
+name: Bambi by Bichu RAM RC8
 on:
   push:
     branches: [experiment/ram-engine-validation]
@@ -168,6 +168,8 @@ jobs:
             test "$(stat -c %s "$meta")" -lt 4194304
             test "$(head -c 1 "$meta")" = d
           done
+      - name: Generate verified open-catalog torrent hashes
+        run: python3 experiments/ram-engine/android/generate_verified_open_hashes.py
       - name: Probe actual internet peers (availability varies)
         continue-on-error: true
         run: |
@@ -214,6 +216,6 @@ jobs:
           if unzip -Z1 "$apk" | grep -q 'libstream_server.so'; then echo 'Legacy engine unexpectedly packaged'; exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
-          name: Bambi-by-Bichu-RAM-RC7
+          name: Bambi-by-Bichu-RAM-RC8
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

@@ -5,6 +5,7 @@ import com.shieldstream.tv.domain.ApiService
 import com.shieldstream.tv.domain.KeyCheck
 import com.shieldstream.tv.domain.SettingsRepository
 import com.shieldstream.tv.domain.SourceProvider
+import com.shieldstream.tv.domain.OpenCatalogProviders
 import com.shieldstream.tv.domain.StremioAddons
 import com.shieldstream.tv.domain.mapConcurrent
 import com.shieldstream.tv.model.AppLanguage
@@ -173,7 +174,7 @@ class PhoneConfigController @Inject constructor(
         val disabled = settings.disabledAddonIds.first()
         settings.setDisabledAddonIds((disabled - importedIds) + backup.disabledAddonIds.filter { it in importedIds })
         settings.setOpenMoviesEnabled(backup.openMoviesEnabled)
-        if (merged.isNotEmpty()) settings.setSourceProviders(setOf(SourceProvider.AIOSTREAMS))
+        if (merged.isNotEmpty()) settings.setSourceProviders(settings.sourceProviders.first() + SourceProvider.AIOSTREAMS)
         return PhoneConfigUpdateResult.Success(snapshot(mode))
     }
 
@@ -217,7 +218,13 @@ class PhoneConfigController @Inject constructor(
                         required = service.required,
                     )
                 },
-            providerGroups = emptyList(),
+            providerGroups = OpenCatalogProviders.groups.map { group ->
+                PhoneProviderGroupDto(
+                    title = OpenCatalogProviders.groupName(group) + " · contenido abierto verificado",
+                    providers = group.map { it.name },
+                    enabled = group.all { it in enabledProviders },
+                )
+            },
             preferences = PhonePreferencesDto(
                 lightweightUi = settings.lightweightUi.first(),
                 experimentalSubtitleSync = settings.experimentalSubtitleSync.first(),
@@ -352,7 +359,9 @@ class PhoneConfigController @Inject constructor(
         if (request.addons.any { !it.test }) {
             apiKeys.set(ApiService.AIOSTREAMS, StremioAddons.serialize(updatedAddons))
         }
-        settings.setSourceProviders(if (updatedAddons.isNotEmpty()) setOf(SourceProvider.AIOSTREAMS) else providers.intersect(setOf(SourceProvider.AIOSTREAMS)))
+        val openProviders = if (mode == PhoneConfigMode.SETUP) settings.sourceProviders.first().intersect(OpenCatalogProviders.supported)
+            else providers.intersect(OpenCatalogProviders.supported)
+        settings.setSourceProviders(openProviders + if (updatedAddons.isNotEmpty()) setOf(SourceProvider.AIOSTREAMS) else emptySet())
         request.disabledAddonIds?.let { ids -> settings.setDisabledAddonIds(ids.toSet().intersect(updatedAddons.map { it.id }.toSet())) }
         request.openMoviesEnabled?.let { settings.setOpenMoviesEnabled(it) }
         settings.setLightweightUi(request.lightweightUi)

@@ -4,6 +4,7 @@ import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.localizedStringResource
 import com.shieldstream.tv.strings.sectionResource
 import com.shieldstream.tv.domain.SourceProvider
+import com.shieldstream.tv.domain.OpenCatalogProviders
 import com.shieldstream.tv.ui.component.restartApp
 import com.shieldstream.tv.model.AppLanguage
 import com.shieldstream.tv.model.AudioCodec
@@ -64,6 +65,7 @@ fun SettingsScreen(
     val installedAddons by viewModel.installedAddons.collectAsStateWithLifecycle()
     val disabledAddons by viewModel.disabledAddons.collectAsStateWithLifecycle()
     val openMovies by viewModel.openMovies.collectAsStateWithLifecycle()
+    val openCatalogProviders by viewModel.providers.collectAsStateWithLifecycle()
     val sourceExclusions by viewModel.sourceExclusions.collectAsStateWithLifecycle()
     val brokenSourceCount by viewModel.brokenSourceCount.collectAsStateWithLifecycle()
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
@@ -103,6 +105,8 @@ fun SettingsScreen(
                     installedAddons = installedAddons,
                     disabledAddons = disabledAddons,
                     openMovies = openMovies,
+                    openCatalogProviders = openCatalogProviders,
+                    onToggleOpenCatalog = viewModel::toggleOpenCatalogGroup,
                     onToggleAddonProvider = viewModel::toggleAddonProvider,
                     onToggleOpenMovies = viewModel::toggleOpenMovies,
                     onManageAddons = onOpenAddons,
@@ -150,6 +154,8 @@ private fun SettingsList(
     installedAddons: List<com.shieldstream.tv.domain.StremioAddon>,
     disabledAddons: Set<String>,
     openMovies: Boolean,
+    openCatalogProviders: Set<SourceProvider>,
+    onToggleOpenCatalog: (Set<SourceProvider>) -> Unit,
     onToggleAddonProvider: (String) -> Unit,
     onToggleOpenMovies: () -> Unit,
     onManageAddons: () -> Unit,
@@ -215,6 +221,15 @@ private fun SettingsList(
             item { SectionTitle(localizedStringResource(StringsR.string.settings_source_finders)) }
             item {
                 CompatibleProviderCard("Blender · Creative Commons", "Películas abiertas del catálogo · HTTPS y P2P", openMovies, onToggleOpenMovies)
+            }
+            items(OpenCatalogProviders.groups, key = { it.first().name }) { group ->
+                val note = if (SourceProvider.PEERFLIX in group)
+                    "Películas abiertas verificadas · sin Real-Debrid; disponibilidad no garantizada"
+                else if (SourceProvider.THEPIRATEBAY in group)
+                    "Knaben y Nyaa · solo distribuciones abiertas verificadas"
+                else "Solo distribuciones abiertas verificadas"
+                CompatibleProviderCard(OpenCatalogProviders.groupName(group), note,
+                    group.all { it in openCatalogProviders }, { onToggleOpenCatalog(group) })
             }
             items(installedAddons, key = { it.id }) { addon ->
                 CompatibleProviderCard(addon.host, if (addon.isValid) "Addon instalado · fuentes para este catálogo" else "Manifest no válido",

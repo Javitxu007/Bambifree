@@ -3,6 +3,7 @@ package com.shieldstream.tv.data.repository.streams
 import android.util.Log
 import com.shieldstream.tv.data.security.TokenStore
 import com.shieldstream.tv.domain.ApiService
+import com.shieldstream.tv.domain.OpenCatalogProviders
 import com.shieldstream.tv.domain.SettingsRepository
 import com.shieldstream.tv.domain.StremioAddons
 import com.shieldstream.tv.domain.StreamResults
@@ -41,6 +42,8 @@ internal class StreamSearch(
 ) {
     private val titles = ReleaseTitles(tmdb, key)
     private val addons = AddonStreams(torrentio, store, settings, titles, texts)
+    private val openFinders = OpenCatalogProviderSearch(torrentio, texts)
+    private data class Request(val id: String, val label: String, val search: suspend () -> List<StreamSource>)
 
     // The installed manifest is the user's explicit opt-in. The old indexer enable/disable list
     // must not silently disable the compatible addons in a fresh installation.
@@ -50,7 +53,8 @@ internal class StreamSearch(
         val valid = configured.filter { it.isValid && it.id !in disabled }
         val imdbId = item.imdbId ?: resolveImdb(item)
         val openSources = if (item.type == MediaType.MOVIE && settings.openMoviesEnabled.first()) OpenMovieSources.forImdb(imdbId) else emptyList()
-        if (valid.isEmpty()) {
+        val openProviders = if (item.type == MediaType.MOVIE && imdbId != null && imdbId in VerifiedOpenHashes.byImdb.keys) settings.sourceProviders.first().intersect(OpenCatalogProviders.supported) else emptySet()
+        if (valid.isEmpty() && openProviders.isEmpty()) {
             val note = when {
                 configured.isEmpty() -> "No hay addons instalados. Abre Ajustes → Addons o Configurar desde el móvil."
                 configured.none { it.isValid } -> "Los manifests guardados no son válidos. Revísalos en Ajustes."
@@ -71,19 +75,26 @@ internal class StreamSearch(
         }
         val sections = valid.mapIndexed { index, addon ->
             val sameHost = valid.count { it.host == addon.host }
-            addon to if (sameHost > 1) "${addon.host} · ${index + 1}" else addon.host
+            val section = if (sameHost > 1) "${addon.host} · ${index + 1}" else addon.host
+            Request(addon.id, section) {
+                addons.streams(checkNotNull(addon.baseUrl), item, type, streamId, label = section, authorized = true)
+            }
+        } + openProviders.map { provider ->
+            Request("open:${provider.name}", OpenCatalogProviders.label(provider)) {
+                openFinders.search(provider, item, imdbId)
+            }
         }
         val results = linkedMapOf<String, Result<List<StreamSource>>>()
         val lock = Mutex()
         fun snapshot(): StreamResults {
-            val sources = sections.flatMap { (addon, section) ->
-                results[addon.id]?.getOrNull().orEmpty().map { source ->
-                    source.copy(id = "${addon.id}:${source.id}", provider = section)
+            val sources = sections.flatMap { (id, section) ->
+                results[id]?.getOrNull().orEmpty().map { source ->
+                    source.copy(id = "${id}:${source.id}", provider = section)
                 }
             }.distinctBy { Triple(it.provider, it.infoHash.lowercase(), it.fileIdx) }
-            val pending = sections.filter { (addon, _) -> addon.id !in results }.map { it.second }.toSet()
-            val unavailable = sections.mapNotNull { (addon, section) ->
-                val result = results[addon.id] ?: return@mapNotNull null
+            val pending = sections.filter { it.id !in results }.map { it.label }.toSet()
+            val unavailable = sections.mapNotNull { (id, section) ->
+                val result = results[id] ?: return@mapNotNull null
                 when {
                     result.isFailure -> section to "No ha respondido o su respuesta no es compatible."
                     result.getOrNull().isNullOrEmpty() -> section to "No hay vídeos compatibles para este título."
@@ -94,11 +105,12 @@ internal class StreamSearch(
         }
         send(snapshot())
         coroutineScope {
-            sections.map { (addon, section) ->
+            sections.map { request ->
+                val (id, section) = request
                 launch {
                     val result = try {
                         Result.success(withTimeout(PROVIDER_TIMEOUT_MS) {
-                            addons.streams(checkNotNull(addon.baseUrl), item, type, streamId, label = section, authorized = true)
+                            request.search()
                         })
                     } catch (e: TimeoutCancellationException) {
                         Result.failure(e)
@@ -107,9 +119,9 @@ internal class StreamSearch(
                     } catch (e: Exception) {
                         Result.failure(e)
                     }
-                    Log.i("Catalog", "Addon ${addon.id.take(8)}: ${result.getOrNull()?.size ?: 0} fuentes; error=${result.isFailure}")
+                    Log.i("Catalog", "Addon ${id.take(8)}: ${result.getOrNull()?.size ?: 0} fuentes; error=${result.isFailure}")
                     lock.withLock {
-                        results[addon.id] = result
+                        results[id] = result
                         send(snapshot())
                     }
                 }
