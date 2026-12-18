@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -38,10 +38,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Verify preinstalled Android SDK manager
         run: |
-          command -v sdkmanager
-          sdkmanager --version
+          sdkmanager_path="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager_path"
+          "$sdkmanager_path" --version
       - name: Install Android SDK
-        run: sdkmanager "platforms;android-36" "ndk;29.0.13846066"
+        run: '"${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "ndk;29.0.13846066"'
       - name: Generate original long test video
         run: |
           mkdir -p ram-lab/src/main/assets
