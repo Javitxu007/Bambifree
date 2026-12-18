@@ -1,6 +1,9 @@
 package com.shieldstream.tv
 
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.shieldstream.tv.model.AuthorizedTorrentSources
 import com.shieldstream.tv.intro.ResumeIntro
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
@@ -76,8 +79,8 @@ fun AppNavHost(
     val watchNextNavigation: WatchNextNavigationViewModel = hiltViewModel()
     // Al abrir en frío, la intro de Bambi (mientras se precarga el Inicio) va ENCIMA de "¿Quién está viendo?", que ya
     // está debajo: al terminar, la película avanza y el fotograma siguiente es esa pantalla (reveal 0→1, IntroReveal).
-    val start = remember { "ram_samples" }
-    var coldIntro by remember { mutableStateOf(false) }
+    val start = remember { if (gate.needsSetup) "setup" else "profiles" }
+    var coldIntro by remember { mutableStateOf(!gate.needsSetup) }
     var reveal by remember { mutableFloatStateOf(if (coldIntro) 0f else 1f) }
     // Para que el gato vaya fluido, lo pesado (montar la navegación y "¿Quién está viendo?") se hace con la intro
     // quieta en rojo: primero se pinta la intro, luego se monta lo de debajo y, ya montado, arranca la animación.
@@ -158,7 +161,12 @@ fun AppNavHost(
                     holder.playQueue(listOf(source), source.title, fromStart = true)
                     navController.navigate("player") { launchSingleTop = true }
                 } },
-                onOpenBambi = { navController.navigate(if (gate.needsSetup) "setup" else "profiles") },
+                onPlayImported = { uri -> if (entry.isVisible()) {
+                    val source = AuthorizedTorrentSources.make(uri)
+                    holder.playQueue(listOf(source), source.title, fromStart = true)
+                    navController.navigate("player") { launchSingleTop = true }
+                } },
+                onOpenBambi = { navController.popBackStack() },
             )
         }
         composable("setup") {
@@ -169,6 +177,7 @@ fun AppNavHost(
                 onFinish = toProfiles,
                 onExit = toProfiles,
                 onOpenPhone = { navController.navigate("phone_setup") },
+                onOpenRamTest = { navController.navigate("ram_samples") },
             )
         }
         composable("profile_loading") {
@@ -417,18 +426,37 @@ private fun NavBackStackEntry.isVisible() = lifecycle.currentState.isAtLeast(Lif
 
 /** Temporary integration entry; the main Bambi navigation and PlayerScreen remain unchanged. */
 @Composable
-private fun RamSamplesScreen(onPlay: (String) -> Unit, onOpenBambi: () -> Unit) {
+private fun RamSamplesScreen(onPlay: (String) -> Unit, onPlayImported: (String) -> Unit, onOpenBambi: () -> Unit) {
+    var error by remember { mutableStateOf<String?>(null) }
+    val fallback = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri?.scheme == "content") onPlayImported(uri.toString())
+        else if (uri != null) error = "Selecciona un documento válido."
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri?.scheme == "content") onPlayImported(uri.toString())
+        else if (uri != null) error = "Selecciona un documento válido."
+    }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Bambi by Bichu · prueba del motor RAM",
+            Text("Bambi by Bichu · reproducción RAM",
                 style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
-            Text("Películas de Blender Foundation · Creative Commons BY 3.0")
-            Button(onClick = { onPlay(RamTestSources.TEARS) }, modifier = Modifier.focusRequester(first)) { Text("Tears of Steel") }
+            Text("Selecciona contenido propio o autorizado. BitTorrent conecta con otros peers.")
+            Button(onClick = {
+                error = null
+                runCatching { picker.launch(arrayOf("*/*")) }.onFailure {
+                    runCatching { fallback.launch("*/*") }.onFailure {
+                        error = "No hay selector de documentos disponible en este dispositivo."
+                    }
+                }
+            }, modifier = Modifier.focusRequester(first)) { Text("Abrir archivo .torrent autorizado") }
+            error?.let { Text(it) }
+            Text("Pruebas · Blender Foundation CC BY 3.0")
+            Button(onClick = { onPlay(RamTestSources.TEARS) }) { Text("Tears of Steel") }
             Button(onClick = { onPlay(RamTestSources.SINTEL) }) { Text("Sintel") }
             Button(onClick = { onPlay(RamTestSources.STRESS) }) { Text("Estrés local · 1080p / 30 min / 3+ GB") }
-            Button(onClick = onOpenBambi) { Text("Abrir interfaz Bambi") }
+            Button(onClick = onOpenBambi) { Text("Volver") }
         }
     }
 }

@@ -182,7 +182,7 @@ private fun SettingsList(
             }
             item {
                 FocusCard(onClick = onOpenRamTest) {
-                    Text("Prueba del motor RAM · Blender CC BY", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                    Text("Reproducir contenido autorizado · motor RAM", color = Color.White, style = MaterialTheme.typography.titleLarge)
                 }
             }
             item { SectionTitle(localizedStringResource(StringsR.string.settings_other_services)) }

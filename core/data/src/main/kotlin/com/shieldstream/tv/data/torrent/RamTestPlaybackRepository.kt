@@ -1,9 +1,11 @@
 package com.shieldstream.tv.data.torrent
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.StatFs
 import com.shieldstream.tv.domain.TorrentPlaybackRepository
+import com.shieldstream.tv.model.AuthorizedTorrentSources
 import com.shieldstream.tv.model.RamTestSources
 import com.shieldstream.tv.model.StreamSource
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -19,7 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Experimental adapter: fixed Creative Commons samples, one child process per session. */
+/** One RAM-only child process for each selected, authorized playback session. */
 @Singleton
 class RamTestPlaybackRepository @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -36,7 +38,7 @@ class RamTestPlaybackRepository @Inject constructor(
 
     override suspend fun streamUrl(source: StreamSource): String {
         val asset = RamTestSources.asset(source)
-            ?: error("Motor RAM experimental: selecciona una película autorizada del menú de pruebas.")
+        require(asset != null || AuthorizedTorrentSources.isImported(source)) { "Selecciona contenido autorizado desde Ajustes." }
         check(Build.VERSION.SDK_INT >= 24) { "Android 7 o posterior requerido." }
         var started: Session? = null
         try {
@@ -45,9 +47,34 @@ class RamTestPlaybackRepository @Inject constructor(
                     active?.let(::closeLocked)
                     val root = File(context.cacheDir, "ram-test").apply { mkdirs() }
                     val work = File.createTempFile("session-", ".dir", root).apply { check(delete() && mkdir()) }
-                    val meta = File(work, asset)
+                    val meta = File(work, asset ?: "imported.torrent")
                     try {
-                        context.assets.open(asset).use { input -> meta.outputStream().use { input.copyTo(it) } }
+                        if (asset != null) {
+                            context.assets.open(asset).use { input -> meta.outputStream().use { input.copyTo(it) } }
+                        } else {
+                            val uri = Uri.parse(requireNotNull(source.localTorrentUri))
+                            check(uri.scheme == "content") { "Documento no válido" }
+                            val input = context.contentResolver.openInputStream(uri)
+                                ?: throw IOException("No se puede abrir el documento")
+                            input.use { stream ->
+                                meta.outputStream().use { output ->
+                                    val buffer = ByteArray(8192)
+                                    var total = 0
+                                    while (true) {
+                                        val count = stream.read(buffer)
+                                        if (count < 0) break
+                                        if (count == 0) continue
+                                        if (total == 0 && buffer[0] != 'd'.code.toByte()) {
+                                            throw IOException("El documento no es un .torrent válido")
+                                        }
+                                        total += count
+                                        if (total > 4 * 1024 * 1024) throw IOException("Metadatos .torrent demasiado grandes")
+                                        output.write(buffer, 0, count)
+                                    }
+                                    if (total == 0) throw IOException("Documento vacío")
+                                }
+                            }
+                        }
                         val mode = if (asset == "stress.torrent") "stress" else "remote"
                         if (mode == "stress") {
                             for (name in listOf("stress-init.mp4", "stress-fragment.mp4", "stress-layout.txt")) {

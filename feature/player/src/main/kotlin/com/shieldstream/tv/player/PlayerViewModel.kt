@@ -37,7 +37,7 @@ import com.shieldstream.tv.media.Media3Factory
 import com.shieldstream.tv.media.PlaybackPolicyProvider
 import com.shieldstream.tv.media.VideoFormatInspector
 import androidx.media3.common.PlaybackException
-import com.shieldstream.tv.model.RamTestSources
+import com.shieldstream.tv.model.AuthorizedTorrentSources
 import com.shieldstream.tv.model.ExternalSubtitle
 import com.shieldstream.tv.model.PlaybackVideoInfo
 import com.shieldstream.tv.model.SubtitleAppearance
@@ -116,7 +116,7 @@ class PlayerViewModel @Inject constructor(
     private val playbackSnapshot = holder.playback.value
     private val queueSnapshot = playbackSnapshot?.sources.orEmpty()
     private val mediaSnapshot = playbackSnapshot?.media
-    val isRamTest = queueSnapshot.isNotEmpty() && queueSnapshot.all(RamTestSources::isTest)
+    val isRamTest = queueSnapshot.isNotEmpty() && queueSnapshot.all(AuthorizedTorrentSources::isRamSource)
     fun ramDiagnostics(): String? = torrentPlaybackRepository.currentDiagnostics()
     val title: StateFlow<String> = MutableStateFlow(playbackSnapshot?.label.orEmpty()).asStateFlow()
 
@@ -293,7 +293,7 @@ class PlayerViewModel @Inject constructor(
         trace("source_resolved", "attempt=${event.index + 1}")
         resolvedUrl = event.url
         embeddedSource = event.source.takeIf {
-            event.url.startsWith("http://127.0.0.1:") && (RamTestSources.isTest(it) ||
+            event.url.startsWith("http://127.0.0.1:") && (AuthorizedTorrentSources.isRamSource(it) ||
                 (event.url.contains("/stream/") && it.infoHash.matches(Regex("[a-fA-F0-9]{40}"))))
         }
         subtitleCoordinator.onNewSource()

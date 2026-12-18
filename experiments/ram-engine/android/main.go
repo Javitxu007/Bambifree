@@ -143,6 +143,11 @@ func main() {
     if remote {
         meta, err = metainfo.LoadFromFile(fixture)
         if err != nil { log.Fatal(err) }
+        info, e := meta.UnmarshalInfo()
+        if e != nil { log.Fatal("invalid torrent metadata") }
+        if info.PieceLength < 16<<10 || info.PieceLength > 4<<20 || len(info.Pieces) == 0 || len(info.Pieces)%20 != 0 || len(info.Pieces)/20 > 150000 {
+            log.Fatal("unsupported torrent metadata limits")
+        }
     } else if stress {
         virtual, e := loadVirtual(filepath.Dir(fixture))
         if e != nil { log.Fatal(e) }

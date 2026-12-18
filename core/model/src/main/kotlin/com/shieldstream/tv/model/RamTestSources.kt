@@ -27,3 +27,20 @@ object RamTestSources {
         )
     }
 }
+
+/** Explicitly selected local metadata; never constructed by catalog providers. */
+object AuthorizedTorrentSources {
+    private const val PROVIDER = "bichu-authorized-file"
+    fun isImported(source: StreamSource): Boolean =
+        source.provider == PROVIDER && source.localTorrentUri?.startsWith("content://") == true
+    fun isRamSource(source: StreamSource): Boolean = RamTestSources.isTest(source) || isImported(source)
+    fun make(uri: String): StreamSource {
+        require(uri.startsWith("content://")) { "Selecciona un documento local" }
+        return StreamSource(
+            id = "authorized-" + java.util.UUID.randomUUID(), title = "Archivo .torrent autorizado",
+            infoHash = "", fileIdx = null, magnet = "", quality = Quality.UNKNOWN,
+            hdrType = HdrType.SDR, sizeBytes = 0, seeders = null, isCached = false,
+            provider = PROVIDER, localTorrentUri = uri,
+        )
+    }
+}

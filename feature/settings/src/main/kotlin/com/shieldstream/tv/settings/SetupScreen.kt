@@ -97,6 +97,7 @@ fun SetupScreen(
     onExit: () -> Unit,
     onOpenPhone: (() -> Unit)? = null,
     viewModel: SetupViewModel = hiltViewModel(),
+    onOpenRamTest: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -115,6 +116,7 @@ fun SetupScreen(
                     onStart = viewModel::next,
                     onLater = onExit,
                     onOpenPhone = onOpenPhone,
+                    onOpenRamTest = onOpenRamTest,
                 )
                 SetupStep.PLAYBACK -> PlaybackPreferencesStep(
                     audio = s.audio,
@@ -195,7 +197,7 @@ private fun SetupHeader(step: SetupStep) {
 // ------------------------------------------------------------------ bienvenida
 
 @Composable
-private fun ColumnScope.WelcomeStep(onStart: () -> Unit, onLater: () -> Unit, onOpenPhone: (() -> Unit)?) {
+private fun ColumnScope.WelcomeStep(onStart: () -> Unit, onLater: () -> Unit, onOpenPhone: (() -> Unit)?, onOpenRamTest: (() -> Unit)?) {
     val startRequester = remember { FocusRequester() }
     val phoneRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -233,6 +235,10 @@ private fun ColumnScope.WelcomeStep(onStart: () -> Unit, onLater: () -> Unit, on
             }
             TvButton(text = localizedStringResource(SR.setup_start), onClick = onStart, modifier = Modifier.focusRequester(startRequester))
             TvButton(text = localizedStringResource(SR.setup_later), onClick = onLater)
+        }
+        if (onOpenRamTest != null) {
+            Spacer(Modifier.height(8.dp))
+            TvButton(text = "Reproducir contenido autorizado", onClick = onOpenRamTest)
         }
     }
 }

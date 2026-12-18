@@ -22,6 +22,7 @@ data class StreamSource(
     val provider: String = "",
     val season: Int? = null,
     val episode: Int? = null,
+    val localTorrentUri: String? = null,
 ) {
     val displayLabel: String
         get() = buildString {
