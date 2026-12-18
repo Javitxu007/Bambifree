@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
@@ -166,7 +169,17 @@ fun AppNavHost(
                     holder.playQueue(listOf(source), source.title, fromStart = true)
                     navController.navigate("player") { launchSingleTop = true }
                 } },
+                onOpenLink = { navController.navigate("authorized_link") },
                 onOpenBambi = { navController.popBackStack() },
+            )
+        }
+        composable("authorized_link") { entry ->
+            AuthorizedLinkScreen(
+                onPlay = { source -> if (entry.isVisible()) {
+                    holder.playQueue(listOf(source), source.title, fromStart = true)
+                    navController.navigate("player") { launchSingleTop = true }
+                } },
+                onBack = { navController.popBackStack() },
             )
         }
         composable("setup") {
@@ -418,7 +431,7 @@ private fun ResumeIntroOverlay(
 /** Margen tras la intro antes de bajar los iconos de perfil que falten (que no coincida con la entrada al Inicio). */
 private const val ICON_WARM_DELAY_MS = 8_000L
 
-private val NO_RESUME_INTRO_ROUTES = setOf("intro", "player", "setup", "phone_setup", "profile_loading", "ram_samples")
+private val NO_RESUME_INTRO_ROUTES = setOf("intro", "player", "setup", "phone_setup", "profile_loading", "ram_samples", "authorized_link")
 
 private val WATCH_NEXT_INTERRUPT_ROUTES = setOf("details", "player", "settings")
 
@@ -426,7 +439,7 @@ private fun NavBackStackEntry.isVisible() = lifecycle.currentState.isAtLeast(Lif
 
 /** Temporary integration entry; the main Bambi navigation and PlayerScreen remain unchanged. */
 @Composable
-private fun RamSamplesScreen(onPlay: (String) -> Unit, onPlayImported: (String) -> Unit, onOpenBambi: () -> Unit) {
+private fun RamSamplesScreen(onPlay: (String) -> Unit, onPlayImported: (String) -> Unit, onOpenLink: () -> Unit, onOpenBambi: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     val fallback = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri?.scheme == "content") onPlayImported(uri.toString())
@@ -439,10 +452,11 @@ private fun RamSamplesScreen(onPlay: (String) -> Unit, onPlayImported: (String) 
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Bambi by Bichu · reproducción RAM",
                 style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
             Text("Selecciona contenido propio o autorizado. BitTorrent conecta con otros peers.")
+            Button(onClick = onOpenLink, modifier = Modifier.focusRequester(first)) { Text("Abrir enlace magnet o HTTP/HTTPS") }
             Button(onClick = {
                 error = null
                 runCatching { picker.launch(arrayOf("*/*")) }.onFailure {
@@ -450,13 +464,37 @@ private fun RamSamplesScreen(onPlay: (String) -> Unit, onPlayImported: (String) 
                         error = "No hay selector de documentos disponible en este dispositivo."
                     }
                 }
-            }, modifier = Modifier.focusRequester(first)) { Text("Abrir archivo .torrent autorizado") }
+            }) { Text("Abrir archivo .torrent autorizado") }
             error?.let { Text(it) }
             Text("Pruebas · Blender Foundation CC BY 3.0")
             Button(onClick = { onPlay(RamTestSources.TEARS) }) { Text("Tears of Steel") }
             Button(onClick = { onPlay(RamTestSources.SINTEL) }) { Text("Sintel") }
             Button(onClick = { onPlay(RamTestSources.STRESS) }) { Text("Estrés local · 1080p / 30 min / 3+ GB") }
             Button(onClick = onOpenBambi) { Text("Volver") }
+        }
+    }
+}
+
+@Composable
+private fun AuthorizedLinkScreen(onPlay: (com.shieldstream.tv.model.StreamSource) -> Unit, onBack: () -> Unit) {
+    var link by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 680.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Abrir enlace autorizado", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
+            Text("Introduce un magnet o un enlace directo de vídeo propio o con permiso. El magnet conecta con otros peers.")
+            OutlinedTextField(value = link, onValueChange = { if (it.length <= 16384) { link = it; error = null } },
+                modifier = Modifier.fillMaxWidth().focusRequester(first), label = { Text("Enlace") }, singleLine = true,
+                isError = error != null)
+            error?.let { Text(it) }
+            Button(onClick = {
+                runCatching { AuthorizedTorrentSources.makeLink(link) }
+                    .onSuccess(onPlay).onFailure { error = it.message ?: "Enlace no válido" }
+            }, enabled = link.isNotBlank()) { Text("Reproducir") }
+            Button(onClick = onBack) { Text("Volver") }
         }
     }
 }

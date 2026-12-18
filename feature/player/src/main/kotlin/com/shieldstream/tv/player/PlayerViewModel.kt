@@ -176,8 +176,9 @@ class PlayerViewModel @Inject constructor(
     private val autoSkipIntro: StateFlow<Boolean> = settings.autoSkipIntro.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     // --- Castellano de verdad ---------------------------------------------------------------------------
-    private val spanishOnly = !isRamTest && profiles.active.value.spanishOnlySources
-    private val spanishFirst = !isRamTest && (profiles.active.value.spanishFirst || spanishOnly)
+    private val isManualLink = queueSnapshot.isNotEmpty() && queueSnapshot.all(AuthorizedTorrentSources::isDirect)
+    private val spanishOnly = !isRamTest && !isManualLink && profiles.active.value.spanishOnlySources
+    private val spanishFirst = !isRamTest && !isManualLink && (profiles.active.value.spanishFirst || spanishOnly)
     private val subtitlePreference = profiles.active.value.subtitlePreference
     /** Clave estable del título para recordar audio/subtítulos (la misma en todos los episodios). */
     // Misma clave para todos los episodios: el IMDb de la serie o, si falta, su título (la etiqueta incluye el episodio).

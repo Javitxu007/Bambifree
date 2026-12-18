@@ -38,7 +38,8 @@ class RamTestPlaybackRepository @Inject constructor(
 
     override suspend fun streamUrl(source: StreamSource): String {
         val asset = RamTestSources.asset(source)
-        require(asset != null || AuthorizedTorrentSources.isImported(source)) { "Selecciona contenido autorizado desde Ajustes." }
+        val magnet = AuthorizedTorrentSources.isMagnet(source)
+        require(asset != null || AuthorizedTorrentSources.isImported(source) || magnet) { "Selecciona contenido autorizado desde Ajustes." }
         check(Build.VERSION.SDK_INT >= 24) { "Android 7 o posterior requerido." }
         var started: Session? = null
         try {
@@ -47,10 +48,12 @@ class RamTestPlaybackRepository @Inject constructor(
                     active?.let(::closeLocked)
                     val root = File(context.cacheDir, "ram-test").apply { mkdirs() }
                     val work = File.createTempFile("session-", ".dir", root).apply { check(delete() && mkdir()) }
-                    val meta = File(work, asset ?: "imported.torrent")
+                    val meta = File(work, asset ?: if (magnet) "input.magnet" else "imported.torrent")
                     try {
                         if (asset != null) {
                             context.assets.open(asset).use { input -> meta.outputStream().use { input.copyTo(it) } }
+                        } else if (magnet) {
+                            meta.writeText(source.magnet)
                         } else {
                             val uri = Uri.parse(requireNotNull(source.localTorrentUri))
                             check(uri.scheme == "content") { "Documento no válido" }
@@ -75,7 +78,11 @@ class RamTestPlaybackRepository @Inject constructor(
                                 }
                             }
                         }
-                        val mode = if (asset == "stress.torrent") "stress" else "remote"
+                        val mode = when {
+                            magnet -> "magnet"
+                            asset == "stress.torrent" -> "stress"
+                            else -> "remote"
+                        }
                         if (mode == "stress") {
                             for (name in listOf("stress-init.mp4", "stress-fragment.mp4", "stress-layout.txt")) {
                                 context.assets.open(name).use { input -> File(work, name).outputStream().use { input.copyTo(it) } }
@@ -95,8 +102,8 @@ class RamTestPlaybackRepository @Inject constructor(
                     }
                 }
                 readOutput(session)
-                val url = withTimeoutOrNull(110_000) { session.ready.await() }
-                    ?: throw IOException("Sin datos P2P en 110 segundos. Prueba otra película.")
+                val url = withTimeoutOrNull(if (magnet) 170_000L else 110_000L) { session.ready.await() }
+                    ?: throw IOException("Tiempo agotado esperando datos P2P. Prueba otra fuente.")
                 check(active === session) { "La sesión ya se ha cerrado" }
                 url
             }
@@ -130,10 +137,17 @@ class RamTestPlaybackRepository @Inject constructor(
                                 }
                             }
                             line.startsWith("FAIL ") -> {
-                                val message = if (line.contains("no remote data")) "Sin datos P2P en 100 segundos" else "Motor detenido por protección de memoria"
+                                val message = when {
+                                    line.contains("no metadata") -> "No se recibieron metadatos del magnet en 60 segundos"
+                                    line.contains("no remote data") -> "Sin datos P2P en 100 segundos"
+                                    line.contains("unsupported metadata") -> "Metadatos torrent incompatibles"
+                                    line.contains("no compatible video") -> "No se encontró un vídeo compatible"
+                                    else -> "Motor detenido por protección de memoria"
+                                }
                                 session.ready.completeExceptionally(IOException(message))
                                 session.metrics = message
                             }
+                            line == "WAIT_METADATA" -> session.metrics = "Buscando metadatos del magnet..."
                             line.startsWith("SOURCE ") -> recordPlaybackDiagnostic(line.take(200))
                         }
                     }

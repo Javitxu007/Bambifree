@@ -125,9 +125,23 @@ func newClient(dir string, backing storage.ClientImpl, seeding, remote bool) (*t
     return torrent.NewClient(c)
 }
 
+// Validate metadata before the RAM cache or piece table is constructed.
+type guardedStorage struct { *torrstor.Storage }
+func validInfo(info *metainfo.Info) bool {
+    return info != nil && info.PieceLength >= 16<<10 && info.PieceLength <= 4<<20 &&
+        len(info.Pieces) > 0 && len(info.Pieces)%20 == 0 && len(info.Pieces)/20 <= 150000 &&
+        len(info.Files) <= 4096 && info.TotalLength() > 0
+}
+func (s guardedStorage) OpenTorrent(info *metainfo.Info, hash metainfo.Hash) (storage.TorrentImpl,error) {
+    if !validInfo(info) { return nil, fmt.Errorf("unsupported metadata limits") }
+    return s.Storage.OpenTorrent(info,hash)
+}
+
 func main() {
-    if len(os.Args) != 3 && (len(os.Args) != 4 || (os.Args[3] != "remote" && os.Args[3] != "stress")) { log.Fatal("expected fixture or licensed metainfo, private directory, optional remote/stress") }
-    remote := len(os.Args) == 4 && os.Args[3] == "remote"
+    if len(os.Args) != 3 && (len(os.Args) != 4 || (os.Args[3] != "remote" && os.Args[3] != "stress" && os.Args[3] != "magnet" && os.Args[3] != "magnet-local")) { log.Fatal("expected fixture or licensed metainfo, private directory, optional remote/stress") }
+    magnet := len(os.Args) == 4 && os.Args[3] == "magnet"
+    magnetLocal := len(os.Args) == 4 && os.Args[3] == "magnet-local"
+    remote := len(os.Args) == 4 && (os.Args[3] == "remote" || magnet)
     stress := len(os.Args) == 4 && os.Args[3] == "stress"
     // A soft Go limit plus an independent emergency exit in the metrics loop.
     // Neither metric is a hard bound on the total Android process.
@@ -140,12 +154,19 @@ func main() {
     var meta *metainfo.MetaInfo
     var seeder *torrent.Client
     var err error
-    if remote {
+    var magnetLink string
+    if magnet {
+        raw,e := os.ReadFile(fixture)
+        if e != nil || len(raw)>16384 { log.Fatal("invalid magnet input") }
+        magnetLink = strings.TrimSpace(string(raw))
+        if _,e := metainfo.ParseMagnetUri(magnetLink); e != nil { log.Fatal("invalid v1 magnet") }
+    } else if remote {
         meta, err = metainfo.LoadFromFile(fixture)
         if err != nil { log.Fatal(err) }
         info, e := meta.UnmarshalInfo()
         if e != nil { log.Fatal("invalid torrent metadata") }
-        if info.PieceLength < 16<<10 || info.PieceLength > 4<<20 || len(info.Pieces) == 0 || len(info.Pieces)%20 != 0 || len(info.Pieces)/20 > 150000 {
+        if !validInfo(&info) {
+            fmt.Println("FAIL unsupported metadata")
             log.Fatal("unsupported torrent metadata limits")
         }
     } else if stress {
@@ -182,22 +203,38 @@ func main() {
     }
 
     stor := torrstor.NewStorage(budget)
-    client, err := newClient(dir, stor, false, remote)
+    client, err := newClient(dir, guardedStorage{stor}, false, remote)
     if err != nil { log.Fatal(err) }
     defer client.Close()
-    tor, err := client.AddTorrent(meta)
-    if err != nil { log.Fatal(err) }
+    var tor *torrent.Torrent
+    if magnet || magnetLocal {
+        if magnetLocal { hash := meta.HashInfoBytes(); magnetLink = "magnet:?xt=urn:btih:" + hash.HexString() }
+        tor,err = client.AddMagnet(magnetLink)
+        if err != nil { log.Fatal("invalid magnet") }
+        if magnetLocal { tor.AddPeers([]torrent.Peer{{IP:net.IPv4(127,0,0,1),Port:seeder.LocalPort()}}) }
+        fmt.Println("WAIT_METADATA")
+        select {
+        case <-tor.GotInfo():
+        case <-time.After(60*time.Second):
+            fmt.Println("FAIL no metadata within 60 seconds")
+            log.Fatal("metadata timeout")
+        }
+        if !validInfo(tor.Info()) { fmt.Println("FAIL unsupported metadata"); log.Fatal("invalid metadata") }
+    } else {
+        tor,err = client.AddTorrent(meta)
+        if err != nil { log.Fatal(err) }
+    }
     cache := stor.GetCache(tor.InfoHash())
     if cache == nil { log.Fatal("missing RAM cache") }
     cache.SetTorrent(tor)
-    if !remote { tor.AddPeers([]torrent.Peer{{IP:net.IPv4(127,0,0,1),Port:seeder.LocalPort()}}) }
+    if !remote && !magnetLocal { tor.AddPeers([]torrent.Peer{{IP:net.IPv4(127,0,0,1),Port:seeder.LocalPort()}}) }
     var media *torrent.File
     for _, f := range tor.Files() {
         name := strings.ToLower(f.Path())
         if !(strings.HasSuffix(name,".mp4") || strings.HasSuffix(name,".mkv") || strings.HasSuffix(name,".mov") || strings.HasSuffix(name,".m4v")) { continue }
         if media == nil || f.Length() > media.Length() { media = f }
     }
-    if media == nil { log.Fatal("no compatible video in test metadata") }
+    if media == nil || media.Length() <= 0 { fmt.Println("FAIL no compatible video"); log.Fatal("no compatible video in metadata") }
     fmt.Printf("SOURCE %s (%d MiB)\n", media.Path(), media.Length()>>20)
     mime := "video/mp4"
     if strings.HasSuffix(strings.ToLower(media.Path()),".mkv") { mime = "video/x-matroska" }
@@ -241,7 +278,9 @@ func main() {
         if reader == nil { log.Fatal("reader unavailable") }
         reader.SetContext(ctx)
         reader.SetReadahead(4 << 20)
-        _, err = io.CopyN(io.Discard, reader, 2<<20)
+        ahead := int64(2<<20)
+        if media.Length() < ahead { ahead = media.Length() }
+        _, err = io.CopyN(io.Discard, reader, ahead)
         cache.CloseReader(reader)
         cancel()
         if err != nil { fmt.Println("FAIL no remote data within 100 seconds"); log.Fatal(err) }

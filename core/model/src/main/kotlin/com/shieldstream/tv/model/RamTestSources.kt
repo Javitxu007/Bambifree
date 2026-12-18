@@ -31,9 +31,40 @@ object RamTestSources {
 /** Explicitly selected local metadata; never constructed by catalog providers. */
 object AuthorizedTorrentSources {
     private const val PROVIDER = "bichu-authorized-file"
+    private const val MAGNET_PROVIDER = "bichu-authorized-magnet"
+    private const val URL_PROVIDER = "bichu-authorized-url"
     fun isImported(source: StreamSource): Boolean =
         source.provider == PROVIDER && source.localTorrentUri?.startsWith("content://") == true
-    fun isRamSource(source: StreamSource): Boolean = RamTestSources.isTest(source) || isImported(source)
+    fun isMagnet(source: StreamSource): Boolean =
+        source.provider == MAGNET_PROVIDER && validMagnet(source.magnet) && source.directUrl == null
+    fun isDirect(source: StreamSource): Boolean = source.provider == URL_PROVIDER && source.directUrl?.let(::validDirectUrl) == true
+    fun isRamSource(source: StreamSource): Boolean = RamTestSources.isTest(source) || isImported(source) || isMagnet(source)
+    fun validMagnet(link: String): Boolean {
+        if (link.length > 16384 || !link.startsWith("magnet:?") || link.any { it.isWhitespace() || it.isISOControl() }) return false
+        val xt = link.substringAfter('?').split('&').firstOrNull { it.startsWith("xt=") }?.substringAfter('=')
+            ?: return false
+        val decoded = runCatching { java.net.URLDecoder.decode(xt, "UTF-8") }.getOrNull() ?: return false
+        return decoded.matches(Regex("urn:btih:(?:[0-9a-fA-F]{40}|[A-Z2-7]{32})"))
+    }
+    fun validDirectUrl(link: String): Boolean {
+        if (link.length > 16384 || link.any { it.isWhitespace() || it.isISOControl() }) return false
+        val uri = runCatching { java.net.URI(link) }.getOrNull() ?: return false
+        return uri.scheme?.lowercase() in listOf("https", "http") && !uri.host.isNullOrBlank() &&
+            uri.rawUserInfo == null
+    }
+    fun makeLink(input: String): StreamSource {
+        val link = input.trim()
+        val magnet = validMagnet(link)
+        require(magnet || validDirectUrl(link)) { "Introduce un magnet v1 o una URL HTTP/HTTPS válida." }
+        return StreamSource(
+            id = "authorized-" + java.util.UUID.randomUUID(),
+            title = if (magnet) "Magnet autorizado" else "Vídeo autorizado",
+            infoHash = "", fileIdx = null, magnet = if (magnet) link else "",
+            quality = Quality.UNKNOWN, hdrType = HdrType.SDR, sizeBytes = 0,
+            seeders = null, isCached = false, directUrl = if (magnet) null else link,
+            provider = if (magnet) MAGNET_PROVIDER else URL_PROVIDER,
+        )
+    }
     fun make(uri: String): StreamSource {
         require(uri.startsWith("content://")) { "Selecciona un documento local" }
         return StreamSource(
