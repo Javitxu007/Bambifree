@@ -36,13 +36,33 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Verify preinstalled Android SDK manager
+      - name: Verify Android SDK and provision video tools
         run: |
-          sdkmanager_path="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          test -x "$sdkmanager_path"
-          "$sdkmanager_path" --version
-      - name: Install Android SDK
-        run: '"${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "ndk;29.0.13846066"'
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+          if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]; then
+            sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            test -x "$sdkmanager"
+            set +o pipefail
+            yes | "$sdkmanager" --licenses
+            set -o pipefail
+            "$sdkmanager" "platforms;android-36"
+          fi
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          compiler=""
+          for ndk_home in "${ANDROID_NDK_LATEST_HOME:-}" "${ANDROID_NDK_HOME:-}" "$ANDROID_HOME"/ndk/*; do
+            candidate_cc="$ndk_home/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi23-clang"
+            if [ -x "$candidate_cc" ]; then
+              compiler="$candidate_cc"
+              break
+            fi
+          done
+          test -x "$compiler"
+          "$compiler" --version
+          echo "LAB_ARM_CC=$compiler" >> "$GITHUB_ENV"
       - name: Generate original long test video
         run: |
           mkdir -p ram-lab/src/main/assets
@@ -75,8 +95,7 @@ jobs:
         run: |
           dest="$PWD/ram-lab/src/main/jniLibs/armeabi-v7a"
           mkdir -p "$dest"
-          ndk="$ANDROID_HOME/ndk/29.0.13846066/toolchains/llvm/prebuilt/linux-x86_64"
-          (cd candidate/server && CC="$ndk/bin/armv7a-linux-androideabi23-clang" CGO_ENABLED=1 GOOS=android GOARCH=arm GOARM=7 go build -ldflags="-s -w -checklinkname=0" -tags=nosqlite -trimpath -o "$dest/libbambi_ram_lab.so" ./cmd/bambi-ram-lab)
+          (cd candidate/server && CC="$LAB_ARM_CC" CGO_ENABLED=1 GOOS=android GOARCH=arm GOARM=7 go build -ldflags="-s -w -checklinkname=0" -tags=nosqlite -trimpath -o "$dest/libbambi_ram_lab.so" ./cmd/bambi-ram-lab)
           file "$dest/libbambi_ram_lab.so"
           bash ./gradlew --no-daemon :ram-lab:assembleDebug
           apk=ram-lab/build/outputs/apk/debug/ram-lab-debug.apk
