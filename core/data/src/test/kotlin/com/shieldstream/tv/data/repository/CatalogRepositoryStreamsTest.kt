@@ -63,6 +63,7 @@ class CatalogRepositoryStreamsTest {
 
         assertTrue(result.sources.isEmpty())
         assertTrue(result.pending.isEmpty())
+        assertTrue(result.unavailable.values.any { it.contains("No hay addons") })
         coVerify(exactly = 0) { torrentio.streamsWithConfig(any(), any(), any()) }
         coVerify(exactly = 0) { torrentio.postJson("https://api.knaben.org/v1", any()) }
     }
@@ -70,7 +71,8 @@ class CatalogRepositoryStreamsTest {
     @Test
     fun `configured addon maps exact file index and direct sources into the normal catalog`() = runTest {
         val hash = "a".repeat(40)
-        every { settings.sourceProviders } returns MutableStateFlow(setOf(SourceProvider.AIOSTREAMS))
+        // Old provider preference deliberately excludes the addon. Installation is the opt-in.
+        every { settings.sourceProviders } returns MutableStateFlow(emptySet())
         every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns "https://example.org/manifest.json"
         coEvery { torrentio.streamsAt("https://example.org/stream/movie/tt1234567.json") } returns TorrentioStreamResponse(
             listOf(
@@ -90,6 +92,19 @@ class CatalogRepositoryStreamsTest {
         assertTrue(result.any { it.fileIdx == 3 && AuthorizedTorrentSources.isRamSource(it) })
         assertTrue(result.any { it.directUrl == "https://example.org/own.mp4" })
         assertFalse(result.any { it.resolveUrl != null })
+    }
+
+    @Test
+    fun `one failed addon does not hide another configured addon`() = runTest {
+        every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns
+            "https://first.example.org/manifest.json https://second.example.org/manifest.json"
+        coEvery { torrentio.streamsAt("https://first.example.org/stream/movie/tt1234567.json") } throws java.io.IOException("test")
+        coEvery { torrentio.streamsAt("https://second.example.org/stream/movie/tt1234567.json") } returns TorrentioStreamResponse(
+            listOf(TorrentioStreamDto(title="Example Movie",url="https://second.example.org/video.mp4"))
+        )
+        val result = repository.getStreams(item).toList().last()
+        assertTrue(result.sources.any { it.provider == "second.example.org" })
+        assertTrue(result.unavailable.containsKey("first.example.org"))
     }
 
     private val item = CatalogItem(

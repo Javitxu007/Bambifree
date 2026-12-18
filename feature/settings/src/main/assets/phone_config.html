@@ -201,7 +201,7 @@ function render(){
   for(const option of config.debridOptions){const el=document.createElement('option');el.value=option.id;el.textContent=option.title;el.selected=option.id===config.debrid;select.append(el)}
   select.onchange=()=>{config.debrid=select.value;render()};
   const keys=$('keys');keys.replaceChildren();for(const key of visibleKeys())keys.append(renderKeyCard(key));
-  if(!config.setup||setupStep===3)keys.append(renderAddonsCard());
+  keys.append(renderAddonsCard());
   const providers=$('providers');providers.replaceChildren();
   config.providerGroups.forEach((group,index)=>{
     const card=element('label','card check'),input=document.createElement('input');input.type='checkbox';input.checked=group.enabled;input.dataset.group=index;
@@ -264,12 +264,12 @@ $('form').addEventListener('submit',async event=>{
   }
   if(addonChanges.some(change=>!change.test&&!change.remove)&&!confirm("¿Confirmas que los addons añadidos ofrecen contenido que tienes autorización para reproducir?"))return;
   saving=true;$('save').disabled=true;$('back').disabled=true;status(t.saving);
-  const body=payload(),savedServices=body.keys.map(change=>change.service),testingOnly=body.addons.length>0,lastSetupStep=config.setup&&setupStep===3;
+  const body=payload(),savedServices=body.keys.map(change=>change.service),testingOnly=body.addons.length>0&&body.addons.every(change=>change.test),lastSetupStep=config.setup&&setupStep===3;
   try{
     config=await api({method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     savedServices.forEach(service=>keyChanges.delete(service));
     if(testingOnly)addonChanges=addonChanges.filter(change=>!change.test);else addonChanges=[];
-    if(config.setup){if(lastSetupStep)setupFinished=true;else setupStep++}
+    if(config.setup&&!testingOnly){if(lastSetupStep)setupFinished=true;else setupStep++}
     t=config.language==='es'?spanish:english;render();if(!setupFinished)status(testingOnly?t.tested:t.saved,'success');
   }catch(error){showErrors(error)}finally{saving=false;$('save').disabled=false;$('back').disabled=false}
 });

@@ -39,7 +39,7 @@ internal fun TorrentioStreamDto.toAuthorizedAddonSource(item: CatalogItem, label
     }
     if (!AuthorizedTorrentSources.validMagnet(magnet)) return null
     return copy(infoHash = hash).toStreamSource(item)?.let { mapped -> mapped.copy(
-        title = titleForLabel(item, label), magnet = magnet, directUrl = null,
+        id = "$hash:${fileIdx ?: -1}", title = titleForLabel(item, label), magnet = magnet, directUrl = null,
         languages = languageHints(mapped.languages),
         resolveUrl = null, debrid = null, isCached = false, authorizedAddon = true,
     ) }

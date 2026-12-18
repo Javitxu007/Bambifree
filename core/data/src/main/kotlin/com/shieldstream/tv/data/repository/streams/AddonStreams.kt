@@ -82,8 +82,9 @@ internal class AddonStreams(
         authorized: Boolean = false,
     ): List<StreamSource> {
         val streams = titles.withoutOtherShows(torrentio.streamsAt("$base/stream/$type/$streamId.json").streams, item)
-        streams.firstOrNull { it.isDebridError() }?.let { error(debridErrorMessage(it.title, label, texts)) }
         return streams.mapNotNull { s ->
+            // Some providers mix an informational error entry with valid playable results.
+            if (s.isDebridError()) return@mapNotNull null
             val url = s.url
             // Never send Debrid resolver URLs to the local torrent engine or the player.
             if (url?.contains("/resolve/", ignoreCase = true) == true) return@mapNotNull null

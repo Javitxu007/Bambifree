@@ -79,6 +79,7 @@ internal fun SourcesStatus(state: DetailsUiState.Content) {
             val scope = state.selectedEpisode?.takeIf { state.isSeries }?.let { localizedStringResource(StringsR.string.details_for_episode, it.localizedCode()) }.orEmpty()
             when {
                 sources.isEmpty() && s.pending.isNotEmpty() -> Text(localizedStringResource(StringsR.string.details_finding_sources), color = Grey, style = MaterialTheme.typography.bodyMedium)
+                sources.isEmpty() && s.sources.isEmpty() && s.unavailable.isNotEmpty() -> Text(s.unavailable.values.first(), color = Grey, style = MaterialTheme.typography.bodyMedium)
                 sources.isEmpty() && state.spanishOnly -> Text(localizedStringResource(StringsR.string.details_no_spanish_sources_available_for_this_profile), color = Grey, style = MaterialTheme.typography.bodyMedium)
                 sources.isEmpty() && s.sources.isNotEmpty() && !state.sourceExclusions.isEmpty ->
                     Text(localizedStringResource(StringsR.string.details_no_sources_match_exclusions), color = Grey, style = MaterialTheme.typography.bodyMedium)
@@ -198,14 +199,17 @@ internal fun SourcesPanel(
                 }
             }
             Spacer(Modifier.height(16.dp))
+            if (spanishOnly && sources.isNotEmpty() && sources.none { it.advertisesSpanishAudio }) {
+                Text("Hay fuentes disponibles sin castellano identificado. Pulsa Solo en español para mostrar todas.", color = Grey)
+            }
             when (val s = state.sources) {
                 SourcesState.Idle -> Text(localizedStringResource(StringsR.string.details_pick_an_episode_first), color = Grey)
                 SourcesState.Loading -> Text(localizedStringResource(StringsR.string.details_finding_sources), color = Grey)
                 is SourcesState.Error -> Text(s.message, color = Grey)
-                is SourcesState.Ready -> if (groups.all { it.second.isEmpty() } && s.pending.isEmpty()) {
+                is SourcesState.Ready -> if (groups.all { it.second.isEmpty() } && s.pending.isEmpty() && unavailable.isEmpty()) {
                     Text(
                         when {
-                            spanishOnly -> localizedStringResource(StringsR.string.details_no_spanish_sources_available_for_this_profile)
+                            spanishOnly && allSources.isNotEmpty() -> "No hay fuentes marcadas en castellano. Desactiva Solo en español para ver las demás."
                             !showAll && allSources.isNotEmpty() && sources.isEmpty() ->
                                 localizedStringResource(StringsR.string.details_no_sources_match_exclusions)
                             else -> localizedStringResource(StringsR.string.details_no_sources)

@@ -530,8 +530,8 @@ class DetailsViewModel @Inject constructor(
         val switchIfFails = switchFromPickedSource.value
         val queue = if (switchIfFails) {
             val rest = c.eligibleSources(ready.sources.filter { it.id != source.id })
-                .filter { it.isCached || it.directUrl != null }
-                .distinctBy { it.infoHash.lowercase().ifBlank { it.id } }
+                .filter { it.isCached || it.directUrl != null || it.authorizedAddon }
+                .distinctBy { it.infoHash.lowercase().ifBlank { it.id } + ":" + it.fileIdx }
             (listOf(source) + com.shieldstream.tv.model.SourceSimilarity.orderBySimilarity(source, rest)).take(MAX_QUEUE)
         } else {
             listOf(source)
@@ -685,7 +685,7 @@ class DetailsViewModel @Inject constructor(
             sorted
         }
         val queue = c.eligibleSources(ordered.drop(startIndex), includeExcluded)
-            .distinctBy { it.infoHash.lowercase() }
+            .distinctBy { it.infoHash.lowercase().ifBlank { it.id } + ":" + it.fileIdx }
             .filterIndexed { index, s ->
                 index == 0 || s.resolveUrl == null || s.isCached
             }

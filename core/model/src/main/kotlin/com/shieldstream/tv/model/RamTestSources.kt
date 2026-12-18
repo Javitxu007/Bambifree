@@ -51,8 +51,23 @@ object AuthorizedTorrentSources {
     fun hexInfoHash(link: String): String? {
         if (!validMagnet(link)) return null
         val xt = link.substringAfter('?').split('&').firstOrNull { it.startsWith("xt=") }?.substringAfter('=') ?: return null
-        return runCatching { java.net.URLDecoder.decode(xt, "UTF-8") }.getOrNull()
-            ?.removePrefix("urn:btih:")?.takeIf { it.matches(Regex("[a-fA-F0-9]{40}")) }?.lowercase()
+        val hash = runCatching { java.net.URLDecoder.decode(xt, "UTF-8") }.getOrNull()?.removePrefix("urn:btih:") ?: return null
+        if (hash.matches(Regex("[a-fA-F0-9]{40}"))) return hash.lowercase()
+        if (!hash.matches(Regex("[A-Z2-7]{32}"))) return null
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        val bytes = ByteArray(20)
+        var acc = 0
+        var bits = 0
+        var index = 0
+        for (c in hash) {
+            acc = (acc shl 5) or alphabet.indexOf(c)
+            bits += 5
+            if (bits >= 8) {
+                bits -= 8
+                bytes[index++] = (acc shr bits).toByte()
+            }
+        }
+        return bytes.joinToString("") { "%02x".format(it) }
     }
     fun validDirectUrl(link: String): Boolean {
         if (link.length > 16384 || link.any { it.isWhitespace() || it.isISOControl() }) return false

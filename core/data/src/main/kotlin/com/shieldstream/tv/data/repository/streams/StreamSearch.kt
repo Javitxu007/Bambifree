@@ -4,7 +4,7 @@ import android.util.Log
 import com.shieldstream.tv.data.security.TokenStore
 import com.shieldstream.tv.domain.ApiService
 import com.shieldstream.tv.domain.SettingsRepository
-import com.shieldstream.tv.domain.SourceProvider
+import com.shieldstream.tv.domain.StremioAddons
 import com.shieldstream.tv.domain.StreamResults
 import com.shieldstream.tv.model.CatalogItem
 import com.shieldstream.tv.model.Episode
@@ -14,14 +14,11 @@ import com.shieldstream.tv.network.api.TmdbApi
 import com.shieldstream.tv.network.api.TorrentioApi
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.Texts
-import com.shieldstream.tv.strings.sectionResource
-import com.shieldstream.tv.strings.titleResource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -42,52 +39,57 @@ internal class StreamSearch(
     private val key: () -> String,
 ) {
     private val titles = ReleaseTitles(tmdb, key)
-    private val indexers = TorrentIndexers(torrentio, texts)
     private val addons = AddonStreams(torrentio, store, settings, titles, texts)
-    private val torrentioSearch = TorrentioSearch(torrentio, store, settings, titles, addons, texts)
-    private val scrapers = ScraperSearch(indexers, titles, texts, ::canPickFile)
-    private val castellano = CastellanoSearch(torrentio, indexers, titles, texts, ::canPickFile)
 
+    // The installed manifest is the user's explicit opt-in. The old indexer enable/disable list
+    // must not silently disable the compatible addons in a fresh installation.
     fun streams(item: CatalogItem, episode: Episode?): Flow<StreamResults> = channelFlow {
-        val aioConfigured = !store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)).isNullOrBlank()
-        val enabled = settings.sourceProviders.first()
-        // Only user-installed compatible addons are queried. No bundled indexers or paid services.
-        val providers = listOf(SourceProvider.AIOSTREAMS)
-            .filter { it in enabled && (it != SourceProvider.AIOSTREAMS || aioConfigured) }
+        val configured = StremioAddons.parse(store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)).orEmpty())
+        val valid = configured.filter { it.isValid }
+        if (valid.isEmpty()) {
+            send(StreamResults(emptyList(), mapOf("Addons" to
+                if (configured.isEmpty()) "No hay addons instalados. Abre Ajustes → Addons o Configurar desde el móvil."
+                else "Los manifests guardados no son válidos. Revísalos en Ajustes."), emptySet()))
+            return@channelFlow
+        }
         val imdbId = item.imdbId ?: resolveImdb(item) ?: error(texts.get(StringsR.string.data_imdb_id_missing, item.title))
         val (type, streamId) = if (item.type == MediaType.TV) {
             val ep = episode ?: error(texts.get(StringsR.string.data_pick_an_episode))
             "series" to "$imdbId:${ep.season}:${ep.number}"
         } else {
-            "movie" to imdbId.orEmpty()
+            "movie" to imdbId
         }
-        val done = LinkedHashMap<SourceProvider, Result<List<StreamSource>>>()
+        val sections = valid.mapIndexed { index, addon ->
+            val sameHost = valid.count { it.host == addon.host }
+            addon to if (sameHost > 1) "${addon.host} · ${index + 1}" else addon.host
+        }
+        val results = linkedMapOf<String, Result<List<StreamSource>>>()
         val lock = Mutex()
         fun snapshot(): StreamResults {
-            val sources = providers.flatMap { p ->
-                done[p]?.getOrNull().orEmpty().map {
-                    val section = if (p == SourceProvider.CASTELLANO && it.provider.isNotBlank()) it.provider else texts.get(p.sectionResource)
-                    it.copy(id = "${p.name}:${it.id}", provider = section)
+            val sources = sections.flatMap { (addon, section) ->
+                results[addon.id]?.getOrNull().orEmpty().map { source ->
+                    source.copy(id = "${addon.id}:${source.id}", provider = section)
                 }
-            }.distinctBy { it.provider + ":" + it.infoHash.lowercase() + ":" + it.fileIdx + ":" + it.id.substringBeforeLast(":") }
-            val sections = providers.groupBy { texts.get(it.sectionResource) }
-            val withSources = sources.map { it.provider }.toSet()
-            val pending = sections.filter { (_, ps) -> ps.any { it !in done } }.keys
-            val unavailable = sections.mapNotNull { (section, ps) ->
+            }.distinctBy { Triple(it.provider, it.infoHash.lowercase(), it.fileIdx) }
+            val pending = sections.filter { (addon, _) -> addon.id !in results }.map { it.second }.toSet()
+            val unavailable = sections.mapNotNull { (addon, section) ->
+                val result = results[addon.id] ?: return@mapNotNull null
                 when {
-                    section in pending || section in withSources -> null
-                    ps.all { done[it]?.isFailure == true } -> section to texts.get(StringsR.string.data_not_responding_right_now)
-                    else -> section to texts.get(StringsR.string.data_no_sources_for_this)
+                    result.isFailure -> section to "No ha respondido o su respuesta no es compatible."
+                    result.getOrNull().isNullOrEmpty() -> section to "No hay vídeos compatibles para este título."
+                    else -> null
                 }
             }.toMap()
             return StreamResults(sources, unavailable, pending)
         }
         send(snapshot())
         coroutineScope {
-            providers.map { p ->
+            sections.map { (addon, section) ->
                 launch {
-                    val r = try {
-                        Result.success(withTimeout(PROVIDER_TIMEOUT_MS) { providerStreams(p, item, type, streamId) })
+                    val result = try {
+                        Result.success(withTimeout(PROVIDER_TIMEOUT_MS) {
+                            addons.streams(checkNotNull(addon.baseUrl), item, type, streamId, label = section, authorized = true)
+                        })
                     } catch (e: TimeoutCancellationException) {
                         Result.failure(e)
                     } catch (e: CancellationException) {
@@ -95,41 +97,15 @@ internal class StreamSearch(
                     } catch (e: Exception) {
                         Result.failure(e)
                     }
-                    r.exceptionOrNull()?.let { Log.w("Catalog", "${texts.get(p.titleResource)} falló: ${it.message}") }
-                    r.getOrNull()?.let { list ->
-                        Log.i("Catalog", "${p.name}: ${list.size} fuentes compatibles")
-                    }
+                    Log.i("Catalog", "Addon ${addon.id.take(8)}: ${result.getOrNull()?.size ?: 0} fuentes; error=${result.isFailure}")
                     lock.withLock {
-                        done[p] = r
+                        results[addon.id] = result
                         send(snapshot())
                     }
                 }
             }.joinAll()
         }
-        if (snapshot().sources.isEmpty()) {
-            val failed = done.filter { it.value.isFailure }
-            failed.values.firstNotNullOfOrNull { r -> r.exceptionOrNull()?.takeIf { it is IllegalStateException && it !is CancellationException } }?.let { throw it }
-            if (failed.isNotEmpty()) {
-                val names = failed.keys.joinToString { texts.get(it.titleResource) }
-                error(texts.get(StringsR.string.data_provider_unavailable, names))
-            }
-        }
     }
-
-    private suspend fun providerStreams(p: SourceProvider, item: CatalogItem, type: String, streamId: String): List<StreamSource> =
-        when (p) {
-            SourceProvider.CASTELLANO -> castellano.streams(item, type, streamId)
-            SourceProvider.AIOSTREAMS -> addons.userAddons(item, type, streamId)
-            SourceProvider.THEPIRATEBAY, SourceProvider.KNABEN, SourceProvider.NYAA -> scrapers.streams(p, item, streamId)
-            SourceProvider.COMET -> addons.comet(item, type, streamId)
-            SourceProvider.TORRENTIO, SourceProvider.PEERFLIX -> torrentioSearch.streams(p, item, type, streamId)
-        }
-
-    /**
-     * Con resolución propia la app elige el capítulo dentro de un pack de temporada; a través de Torrentio, sin saber
-     * el número de archivo, saldría el vídeo más grande del pack (otro capítulo): ahí solo valen los sueltos.
-     */
-    private suspend fun canPickFile(): Boolean = settings.debridService.first().supportsDirectMagnetResolution
 
     private suspend fun resolveImdb(item: CatalogItem): String? {
         val numericId = item.id.toIntOrNull() ?: return null
