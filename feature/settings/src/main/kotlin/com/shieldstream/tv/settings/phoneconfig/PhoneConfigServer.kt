@@ -109,6 +109,14 @@ class PhoneConfigServer @Inject constructor(
                     else -> jsonResponse(Response.Status.METHOD_NOT_ALLOWED, mapOf("error" to "method_not_allowed"))
                 }
             }
+            if (session.uri == "/api/addon-backup") {
+                if (!authorized(session.headers["authorization"])) return jsonResponse(Response.Status.UNAUTHORIZED, mapOf("error" to "unauthorized"))
+                return when (session.method) {
+                    Method.GET -> jsonResponse(Response.Status.OK, runBlocking { controller.backupAddons() })
+                    Method.PUT -> restoreBackup(session)
+                    else -> jsonResponse(Response.Status.METHOD_NOT_ALLOWED, mapOf("error" to "method_not_allowed"))
+                }
+            }
             if (session.uri != "/api/config") return jsonResponse(Response.Status.NOT_FOUND, "{\"error\":\"not_found\"}")
             if (!authorized(session.headers["authorization"])) return jsonResponse(Response.Status.UNAUTHORIZED, "{\"error\":\"unauthorized\"}")
             return when (session.method) {
@@ -119,6 +127,32 @@ class PhoneConfigServer @Inject constructor(
                 }
                 Method.PUT -> update(session)
                 else -> jsonResponse(Response.Status.METHOD_NOT_ALLOWED, "{\"error\":\"method_not_allowed\"}")
+            }
+        }
+
+        private fun restoreBackup(session: IHTTPSession): Response {
+            val length = session.headers["content-length"]?.toLongOrNull()
+                ?: return jsonResponse(Response.Status.LENGTH_REQUIRED, mapOf("error" to "length_required"))
+            if (length !in 1..MAX_BODY_BYTES) return jsonResponse(Response.Status.PAYLOAD_TOO_LARGE, mapOf("error" to "too_large"))
+            return try {
+                val body = HashMap<String, String>()
+                session.parseBody(body)
+                val raw = body["postData"] ?: body["content"]?.let(::File)?.readText().orEmpty()
+                val backup = json.decodeFromString(PhoneAddonBackupDto.serializer(), raw)
+                when (val result = runBlocking { controller.restoreAddons(backup, mode) }) {
+                    is PhoneConfigUpdateResult.Success -> {
+                        _lastConfig.value = result.config
+                        _lastSavedConfig.value = result.config
+                        jsonResponse(Response.Status.OK, result.config)
+                    }
+                    is PhoneConfigUpdateResult.ValidationFailed -> jsonResponse(Response.Status.BAD_REQUEST, mapOf("errors" to result.errors))
+                }
+            } catch (_: kotlinx.serialization.SerializationException) {
+                jsonResponse(Response.Status.BAD_REQUEST, mapOf("error" to "Copia de addons no válida."))
+            } catch (e: IllegalArgumentException) {
+                jsonResponse(Response.Status.BAD_REQUEST, mapOf("error" to (e.message ?: "Copia no válida.")))
+            } catch (_: Exception) {
+                jsonResponse(Response.Status.INTERNAL_ERROR, mapOf("error" to "No se pudo restaurar la copia."))
             }
         }
 

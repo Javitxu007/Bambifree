@@ -44,6 +44,8 @@ class PhoneConfigControllerTest {
         every { settings.lightweightUi } returns MutableStateFlow(false)
         every { settings.experimentalSubtitleSync } returns MutableStateFlow(true)
         every { settings.autoNextEpisode } returns MutableStateFlow(true)
+        every { settings.disabledAddonIds } returns MutableStateFlow(emptySet())
+        every { settings.openMoviesEnabled } returns MutableStateFlow(true)
         every { settings.spanishOnlySources } returns MutableStateFlow(false)
         every { settings.spanishFirst } returns MutableStateFlow(true)
         every { settings.subtitlePreference } returns MutableStateFlow(SubtitlePreference.SPANISH)
@@ -114,13 +116,9 @@ class PhoneConfigControllerTest {
     }
 
     @Test
-    fun `at least one source provider must remain enabled`() = runTest {
-        try {
-            controller.update(update(providers = emptyList()))
-            fail("Expected an invalid request")
-        } catch (_: IllegalArgumentException) {
-            coVerify(exactly = 0) { settings.setSourceProviders(any()) }
-        }
+    fun `an empty provider selection is valid without configured addons`() = runTest {
+        assertTrue(controller.update(update(providers = emptyList())) is PhoneConfigUpdateResult.Success)
+        coVerify(exactly = 1) { settings.setSourceProviders(emptySet()) }
     }
 
     @Test
@@ -274,6 +272,38 @@ class PhoneConfigControllerTest {
         } catch (_: IllegalArgumentException) {
             coVerify(exactly = 0) { settings.setLanguage(any()) }
         }
+    }
+
+    @Test
+    fun `backup exports only valid addon manifests and their switches`() = runTest {
+        val manifest = "https://one.example/manifest.json"
+        val id = StremioAddons.parse(manifest).single().id
+        every { apiKeys.keys } returns MutableStateFlow(mapOf(ApiService.AIOSTREAMS to "$manifest invalid", ApiService.TMDB to "private-key"))
+        every { settings.disabledAddonIds } returns MutableStateFlow(setOf(id))
+        val backup = controller.backupAddons()
+        assertEquals(listOf(manifest), backup.manifests)
+        assertEquals(listOf(id), backup.disabledAddonIds)
+        assertFalse(Json.encodeToString(backup).contains("private-key"))
+    }
+
+    @Test
+    fun `restore merges addons without duplicates and restores disabled ids`() = runTest {
+        val old = "https://one.example/manifest.json"
+        val added = "https://two.example/manifest.json"
+        val id = StremioAddons.parse(added).single().id
+        every { apiKeys.keys } returns MutableStateFlow(mapOf(ApiService.AIOSTREAMS to old))
+        coEvery { apiKeys.check(ApiService.AIOSTREAMS, added) } returns KeyCheck.Valid()
+        val result = controller.restoreAddons(PhoneAddonBackupDto(manifests = listOf(old, added, added), disabledAddonIds = listOf(id), openMoviesEnabled = false))
+        assertTrue(result is PhoneConfigUpdateResult.Success)
+        coVerify(exactly = 1) { apiKeys.set(ApiService.AIOSTREAMS, "$old $added") }
+        coVerify(exactly = 1) { settings.setDisabledAddonIds(setOf(id)) }
+        coVerify(exactly = 1) { settings.setOpenMoviesEnabled(false) }
+    }
+
+    @Test
+    fun `restore rejects malformed manifests without persisting changes`() = runTest {
+        assertTrue(controller.restoreAddons(PhoneAddonBackupDto(manifests = listOf("invalid"))) is PhoneConfigUpdateResult.ValidationFailed)
+        coVerify(exactly = 0) { apiKeys.set(any(), any()) }
     }
 
     private fun update(

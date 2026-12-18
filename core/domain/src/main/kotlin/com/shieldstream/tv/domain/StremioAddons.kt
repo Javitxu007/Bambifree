@@ -1,6 +1,6 @@
 package com.shieldstream.tv.domain
 
-import java.net.URI
+import java.net.URL
 import java.security.MessageDigest
 
 data class StremioAddonMetadata(
@@ -44,12 +44,16 @@ object StremioAddons {
 
     fun baseUrl(manifestUrl: String): String? {
         val normalized = manifestUrl.trim().replaceFirst("stremio://", "https://")
-        if (!normalized.startsWith("http") || !normalized.endsWith("/manifest.json")) return null
+        if (!normalized.endsWith("/manifest.json") || normalized.length > 8192) return null
+        val parsed = runCatching { URL(normalized) }.getOrNull() ?: return null
+        if (parsed.protocol !in setOf("http", "https") || parsed.host.isBlank() ||
+            parsed.userInfo != null || parsed.query != null || parsed.ref != null) return null
         return normalized.removeSuffix("/manifest.json")
     }
 
     private fun hostOf(manifestUrl: String): String = runCatching {
-        URI(manifestUrl).host?.removePrefix("www.") ?: "Invalid addon"
+        URL(manifestUrl.replaceFirst("stremio://", "https://")).host
+            .takeIf { it.isNotBlank() }?.removePrefix("www.") ?: "Invalid addon"
     }.getOrDefault("Invalid addon")
 
     private fun stableId(value: String): String = MessageDigest.getInstance("SHA-256")

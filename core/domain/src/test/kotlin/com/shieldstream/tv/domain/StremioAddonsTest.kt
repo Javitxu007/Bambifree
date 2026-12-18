@@ -38,6 +38,22 @@ class StremioAddonsTest {
     }
 
     @Test
+    fun `configured paths with separators retain a valid display host`() {
+        val raw = "https://example.org/options=a,b|language=spanish/manifest.json"
+        val addon = StremioAddons.parse(raw).single()
+        assertTrue(addon.isValid)
+        assertEquals("example.org", addon.host)
+        assertEquals(raw, addon.manifestUrl)
+    }
+
+    @Test
+    fun `invalid schemes and embedded credentials are rejected`() {
+        assertFalse(StremioAddons.parse("httpx://example.org/manifest.json").single().isValid)
+        assertFalse(StremioAddons.parse("https://user:pass@example.org/manifest.json").single().isValid)
+        assertFalse(StremioAddons.parse("https://example.org/?x=/manifest.json").single().isValid)
+    }
+
+    @Test
     fun `invalid existing values remain visible instead of being discarded`() {
         val addons = StremioAddons.parse("not-a-url https://valid.example/manifest.json")
 

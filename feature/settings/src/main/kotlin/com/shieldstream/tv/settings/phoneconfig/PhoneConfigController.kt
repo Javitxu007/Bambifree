@@ -53,6 +53,14 @@ data class PhoneAddonDto(
 )
 
 @Serializable
+data class PhoneAddonBackupDto(
+    val version: Int = 1,
+    val manifests: List<String>,
+    val disabledAddonIds: List<String> = emptyList(),
+    val openMoviesEnabled: Boolean = true,
+)
+
+@Serializable
 data class PhoneAddonUpdateDto(
     val id: String? = null,
     val value: String? = null,
@@ -122,6 +130,52 @@ class PhoneConfigController @Inject constructor(
 ) {
     private var selectedSetupLanguage: AppLanguage? = null
     private val addonTestResults = mutableMapOf<String, String>()
+
+    // Only the explicit, authenticated backup endpoint exposes manifest URLs.
+    // Other service keys are never included in the exported document.
+    suspend fun backupAddons(): PhoneAddonBackupDto {
+        val addons = StremioAddons.parse(apiKeys.keys.value[ApiService.AIOSTREAMS].orEmpty()).filter { it.isValid }
+        val disabled = settings.disabledAddonIds.first()
+        return PhoneAddonBackupDto(
+            manifests = addons.map { it.manifestUrl },
+            disabledAddonIds = addons.filter { it.id in disabled }.map { it.id },
+            openMoviesEnabled = settings.openMoviesEnabled.first(),
+        )
+    }
+
+    suspend fun restoreAddons(
+        backup: PhoneAddonBackupDto,
+        mode: PhoneConfigMode = PhoneConfigMode.EDIT,
+    ): PhoneConfigUpdateResult {
+        require(backup.version == 1 && backup.manifests.size <= 32 && backup.disabledAddonIds.size <= 32) {
+            "Copia de addons no compatible."
+        }
+        val imported = backup.manifests.mapIndexed { index, value ->
+            val addon = StremioAddons.parse(value).singleOrNull()
+            if (addon == null || !addon.isValid) {
+                return PhoneConfigUpdateResult.ValidationFailed(mapOf("addon:$index" to "Manifest no válido."))
+            }
+            addon
+        }.distinctBy { it.id }
+        val current = StremioAddons.parse(apiKeys.keys.value[ApiService.AIOSTREAMS].orEmpty())
+        val existingIds = current.map { it.id }.toSet()
+        val added = imported.filter { it.id !in existingIds }
+        require(current.size + added.size <= 32) { "Máximo de 32 addons." }
+        for ((index, addon) in added.withIndex()) {
+            when (val result = apiKeys.check(ApiService.AIOSTREAMS, addon.manifestUrl)) {
+                is KeyCheck.Valid -> Unit
+                is KeyCheck.Invalid -> return PhoneConfigUpdateResult.ValidationFailed(mapOf("addon:$index" to result.message))
+            }
+        }
+        val merged = current + added
+        if (added.isNotEmpty()) apiKeys.set(ApiService.AIOSTREAMS, StremioAddons.serialize(merged))
+        val importedIds = imported.map { it.id }.toSet()
+        val disabled = settings.disabledAddonIds.first()
+        settings.setDisabledAddonIds((disabled - importedIds) + backup.disabledAddonIds.filter { it in importedIds })
+        settings.setOpenMoviesEnabled(backup.openMoviesEnabled)
+        if (merged.isNotEmpty()) settings.setSourceProviders(setOf(SourceProvider.AIOSTREAMS))
+        return PhoneConfigUpdateResult.Success(snapshot(mode))
+    }
 
     suspend fun snapshot(mode: PhoneConfigMode = PhoneConfigMode.EDIT): PhoneConfigDto {
         val keys = apiKeys.keys.value

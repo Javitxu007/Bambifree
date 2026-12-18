@@ -129,6 +129,33 @@ function renderKeyCard(key){
   }
   return card;
 }
+async function addonBackupApi(options={}){
+  const response=await fetch('/api/addon-backup',{...options,headers:{...options.headers,'Authorization':'Bearer '+token,'Cache-Control':'no-cache'}});
+  let body={};try{body=await response.json()}catch{}
+  if(!response.ok)throw new Error(body.error||Object.values(body.errors||{})[0]||t.saveError);
+  return body;
+}
+async function exportAddonBackup(){
+  if(saving||!confirm(config.language==='es'?'La copia puede contener datos privados incluidos en las URLs de los addons. Guárdala en tu móvil y no la compartas. ¿Continuar?':'The backup may contain private data in addon URLs. Keep it on your phone and do not share it. Continue?'))return;
+  try{
+    const backup=await addonBackupApi();
+    const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json'}));
+    const link=document.createElement('a');link.href=url;link.download='bambi-addons.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
+    status(config.language==='es'?'Copia de los addons guardados descargada.':'Saved addons backup downloaded.','success');
+  }catch(e){status(e.message,'error')}
+}
+async function importAddonBackup(file){
+  if(!file||saving)return;
+  if(addonChanges.length||keyChanges.size){status(config.language==='es'?'Guarda primero los cambios pendientes.':'Save pending changes first.','error');return}
+  if(file.size>65536){status(config.language==='es'?'Copia demasiado grande.':'Backup too large.','error');return}
+  if(!confirm(config.language==='es'?'¿Restaurar estos addons para contenido autorizado? Se conservarán los demás addons y se aplicarán las preferencias de la copia.':'Restore these addons for authorized content? Other addons are retained and backup preferences applied.'))return;
+  saving=true;$('save').disabled=true;status(t.saving);
+  try{
+    const backup=JSON.parse(await file.text());
+    config=await addonBackupApi({method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(backup)});
+    render();status(config.language==='es'?'Copia restaurada en la TV.':'Backup restored on the TV.','success');
+  }catch(e){status(e.message,'error')}finally{saving=false;$('save').disabled=false}
+}
 function renderAddonsCard(){
   const card=element('section','card');card.dataset.service='ADDONS';
   const top=element('div','row'),heading=element('div','grow');
@@ -181,6 +208,13 @@ function renderAddonsCard(){
   });
   const add=element('button','secondary',t.addAddon);add.type='button';
   add.addEventListener('click',()=>{addonChanges.push({id:null,value:'',remove:false});render()});card.append(add);
+  const backupActions=element('div','row');backupActions.style.marginTop='16px';backupActions.style.flexWrap='wrap';
+  const exportButton=element('button','secondary',config.language==='es'?'Guardar copia de addons':'Back up addons');
+  exportButton.type='button';exportButton.onclick=exportAddonBackup;
+  const importButton=element('button','secondary',config.language==='es'?'Restaurar copia':'Restore backup');importButton.type='button';
+  const file=document.createElement('input');file.type='file';file.accept='.json,application/json';file.className='hidden';file.onchange=()=>{const chosen=file.files[0];file.value='';importAddonBackup(chosen)};
+  importButton.onclick=()=>file.click();
+  backupActions.append(exportButton,importButton,file);card.append(backupActions);
   return card;
 }
 function renderWizard(){
