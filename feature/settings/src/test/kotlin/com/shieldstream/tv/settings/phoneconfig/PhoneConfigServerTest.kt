@@ -127,7 +127,7 @@ class PhoneConfigServerTest {
         val connection = server.start("127.0.0.1")
         val token = connection.url.substringAfter('#')
         val body = """{"manifestUrl":"$manifest"}""".toRequestBody("application/json".toMediaType())
-        val request = Request.Builder().url("${connection.displayUrl}/api/addons/install").post(body)
+        val request = Request.Builder().url("${connection.displayUrl}/api/addons/install").header("Connection", "close").put(body)
         client.newCall(request.build()).execute().use { assertEquals(401, it.code) }
         client.newCall(request.header("Authorization", "Bearer $token").build()).execute().use { response ->
             val raw = response.body!!.string()

@@ -162,7 +162,7 @@ async function installSingleAddon(url,change){
   if(!confirm(config.language==='es'?'¿Confirmas que es un addon para contenido autorizado?':'Confirm this addon is for authorized content?'))return;
   saving=true;addonInstallMessage=config.language==='es'?'Comprobando y guardando addon en la TV…':'Checking and saving addon on TV…';addonInstallError=false;render();
   try{
-    const response=await fetch('/api/addons/install',{method:'POST',headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json','Cache-Control':'no-cache'},body:JSON.stringify({manifestUrl:url.trim()})});
+    const response=await fetch('/api/addons/install',{method:'PUT',headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json','Cache-Control':'no-cache'},body:JSON.stringify({manifestUrl:url.trim()})});
     let body={};try{body=await response.json()}catch{}
     if(!response.ok)throw new Error(body.error||Object.values(body.errors||{})[0]||('HTTP '+response.status));
     config=body;

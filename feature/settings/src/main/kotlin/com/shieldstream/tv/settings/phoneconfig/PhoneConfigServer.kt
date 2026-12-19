@@ -110,8 +110,8 @@ class PhoneConfigServer @Inject constructor(
                 }
             }
             if (session.uri == "/api/addons/install") {
-                if (!authorized(session.headers["authorization"])) return jsonResponse(Response.Status.UNAUTHORIZED, mapOf("error" to "unauthorized"))
-                if (session.method != Method.POST) return jsonResponse(Response.Status.METHOD_NOT_ALLOWED, mapOf("error" to "method_not_allowed"))
+                if (!authorized(session.headers["authorization"])) return jsonResponse(Response.Status.UNAUTHORIZED, mapOf("error" to "unauthorized")).apply { addHeader("Connection", "close") }
+                if (session.method != Method.PUT) return jsonResponse(Response.Status.METHOD_NOT_ALLOWED, mapOf("error" to "method_not_allowed"))
                 return installAddon(session)
             }
             if (session.uri == "/api/addon-backup") {
