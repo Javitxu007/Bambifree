@@ -53,7 +53,7 @@ internal class StreamSearch(
         val valid = configured.filter { it.isValid && it.id !in disabled }
         val imdbId = item.imdbId ?: resolveImdb(item)
         val openSources = if (item.type == MediaType.MOVIE && settings.openMoviesEnabled.first()) OpenMovieSources.forImdb(imdbId) else emptyList()
-        val openProviders = if (item.type == MediaType.MOVIE && imdbId != null && imdbId in VerifiedOpenHashes.byImdb.keys) settings.sourceProviders.first().intersect(OpenCatalogProviders.supported) else emptySet()
+        val openProviders = if (item.type == MediaType.MOVIE && OpenCatalogProviderSearch.supports(imdbId)) settings.sourceProviders.first().intersect(OpenCatalogProviders.supported) else emptySet()
         if (valid.isEmpty() && openProviders.isEmpty()) {
             val note = when {
                 configured.isEmpty() -> "No hay addons instalados. Abre Ajustes → Addons o Configurar desde el móvil."
@@ -102,6 +102,7 @@ internal class StreamSearch(
                 when {
                     result.isFailure -> section to when {
                         result.exceptionOrNull() is TimeoutCancellationException -> "Tiempo de espera agotado."
+                        result.exceptionOrNull() is NoCompatibleOpenSources -> "Recibidas ${(result.exceptionOrNull() as NoCompatibleOpenSources).returned}; ninguna coincide con la obra abierta."
                         result.exceptionOrNull()?.message?.contains("HTTP 404") == true -> "No ofrece fuentes para este título (404)."
                         result.exceptionOrNull()?.message?.contains("HTTP 401") == true ||
                             result.exceptionOrNull()?.message?.contains("HTTP 403") == true -> "Acceso al addon rechazado (revisa su configuración)."

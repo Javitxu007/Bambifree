@@ -224,10 +224,10 @@ private fun SettingsList(
             }
             items(OpenCatalogProviders.groups, key = { it.first().name }) { group ->
                 val note = if (SourceProvider.PEERFLIX in group)
-                    "Películas abiertas verificadas · sin Real-Debrid; disponibilidad no garantizada"
+                    "Películas abiertas · sin Real-Debrid; disponibilidad no garantizada"
                 else if (SourceProvider.THEPIRATEBAY in group)
-                    "Knaben y Nyaa · solo distribuciones abiertas verificadas"
-                else "Solo distribuciones abiertas verificadas"
+                    "Knaben y Nyaa · solo ediciones de obras abiertas"
+                else "Solo ediciones de obras abiertas"
                 CompatibleProviderCard(OpenCatalogProviders.groupName(group), note,
                     group.all { it in openCatalogProviders }, { onToggleOpenCatalog(group) })
             }

@@ -244,7 +244,7 @@ class PhoneConfigController @Inject constructor(
                 },
             providerGroups = OpenCatalogProviders.groups.map { group ->
                 PhoneProviderGroupDto(
-                    title = OpenCatalogProviders.groupName(group) + " · contenido abierto verificado",
+                    title = OpenCatalogProviders.groupName(group) + " · obras abiertas",
                     providers = group.map { it.name },
                     enabled = group.all { it in enabledProviders },
                 )

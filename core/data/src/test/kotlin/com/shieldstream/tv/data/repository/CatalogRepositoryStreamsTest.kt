@@ -122,7 +122,7 @@ class CatalogRepositoryStreamsTest {
     }
 
     @Test
-    fun `preconfigured finder accepts only the official open torrent hash`() = runTest {
+    fun `preconfigured finder accepts verified hash and matching licensed releases only`() = runTest {
         val imdb = "tt2285752"
         org.junit.Assume.assumeTrue(com.shieldstream.tv.data.repository.streams.VerifiedOpenHashes.byImdb.containsKey(imdb))
         val hash = checkNotNull(com.shieldstream.tv.data.repository.streams.VerifiedOpenHashes.byImdb[imdb])
@@ -131,13 +131,16 @@ class CatalogRepositoryStreamsTest {
             listOf(
                 TorrentioStreamDto(title="Tears of Steel",infoHash=hash,fileIdx=0),
                 TorrentioStreamDto(title="Unverified",infoHash="f".repeat(40),fileIdx=0),
+                TorrentioStreamDto(title="Tears.of.Steel.2012.1080p",infoHash="c".repeat(40),fileIdx=2),
+                TorrentioStreamDto(title="Tears of Steel 2024 1080p",infoHash="d".repeat(40),fileIdx=0),
             )
         )
         val sources = repository.getStreams(item.copy(imdbId = imdb, title = "Tears of Steel")).toList().last().sources
         val found = sources.filter { it.provider == "Torrentio" }
-        assertEquals(1, found.size)
-        assertEquals(hash, found.single().infoHash)
-        assertTrue(AuthorizedTorrentSources.isRamSource(found.single()))
+        assertEquals(2, found.size)
+        assertTrue(found.any { it.infoHash == hash })
+        assertTrue(found.any { it.infoHash == "c".repeat(40) && it.fileIdx == 2 })
+        assertTrue(found.all { AuthorizedTorrentSources.isRamSource(it) })
     }
 
     @Test
