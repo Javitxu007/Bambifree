@@ -1,6 +1,7 @@
 package com.shieldstream.tv.domain
 
 import com.shieldstream.tv.model.HdrType
+import com.shieldstream.tv.model.AuthorizedTorrentSources
 import com.shieldstream.tv.model.PreferredQuality
 import com.shieldstream.tv.model.withInferredQuality
 import com.shieldstream.tv.model.SpanishAudio
@@ -11,7 +12,7 @@ class PrioritizeSourcesUseCase {
 
     /**
      * Orden de las fuentes, que es a la vez el de la lista de Fuentes y el de "Reproducir" (la primera es la que se
-     * reproduce): en caché > decodificable por hardware > dentro de la [preferred] calidad preferida > resolución >
+     * reproduce): en caché > decodificable por hardware > dentro de la [preferred] calidad preferida > disponibilidad anunciada (catálogo abierto) > resolución >
      * HDR > (desempate) castellano, seeds y tamaño. Con [preferSpanish], el castellano va antes como grupo (ver
      * [spanishFirst]); dentro de él también manda la calidad, no lo seguro que esté el detector de idioma.
      */
@@ -38,6 +39,8 @@ class PrioritizeSourcesUseCase {
                 compareByDescending<StreamSource> { if (preferCached) it.isCached else true }
                     .thenBy { it.softwareDecode }
                     .thenByDescending { preferred.allows(it) }
+                    // Reported positive availability matters more than resolution for open-catalog magnets.
+                    .thenByDescending { openSwarmRank(it) }
                     .thenByDescending { it.quality.rank }
                     .thenByDescending { effectiveHdrRank(it.hdrType, supportedHdr) }
                     .thenByDescending { it.spanishAudioScore }
@@ -74,6 +77,15 @@ class PrioritizeSourcesUseCase {
         const val SPANISH_UNCACHED_FIRST = 3
 
         val AV1_4K = Regex("(?<![a-z0-9])(2160p?|4k|uhd)(?![a-z0-9])", RegexOption.IGNORE_CASE)
+    }
+
+    private fun openSwarmRank(source: StreamSource): Int {
+        if (!source.id.startsWith("open:") || !AuthorizedTorrentSources.isMagnet(source)) return 2
+        return when {
+            (source.seeders ?: 0) > 0 -> 2
+            source.seeders == null -> 1
+            else -> 0
+        }
     }
 
     private fun effectiveHdrRank(sourceHdr: HdrType, supported: Set<HdrType>): Int {

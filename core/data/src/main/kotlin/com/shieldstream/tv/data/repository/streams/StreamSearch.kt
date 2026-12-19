@@ -112,7 +112,7 @@ internal class StreamSearch(
                     else -> null
                 }
             }.toMap()
-            return StreamResults(openSources + sources, unavailable, pending)
+            return StreamResults(openSources + mergeOpenSwarmHints(sources), unavailable, pending)
         }
         send(snapshot())
         coroutineScope {

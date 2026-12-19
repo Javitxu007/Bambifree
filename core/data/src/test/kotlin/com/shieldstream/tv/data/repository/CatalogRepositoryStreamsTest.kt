@@ -164,6 +164,49 @@ class CatalogRepositoryStreamsTest {
         assertTrue(result.sources.any { it.fileIdx == 4 && AuthorizedTorrentSources.isRamSource(it) })
     }
 
+    @Test
+    fun `knaben tracker reaches matching public magnet from another provider`() = runTest {
+        val imdb = "tt2285752"
+        val hash = "a".repeat(40)
+        every { settings.sourceProviders } returns MutableStateFlow(setOf(SourceProvider.KNABEN, SourceProvider.TORRENTIO))
+        val magnet = "magnet:?xt=urn:btih:$hash&tr=https%3A%2F%2Ftracker.example%2Fannounce"
+        coEvery { torrentio.postJson("https://api.knaben.org/v1", any()) } returns
+            """{"hits":[{"title":"Tears of Steel 2012 720p","hash":"$hash","magnetUrl":"$magnet","bytes":123456789,"seeders":3}]}""".toResponseBody()
+        coEvery { torrentio.streamsAt("https://torrentio.strem.fun/stream/movie/$imdb.json") } returns
+            TorrentioStreamResponse(listOf(TorrentioStreamDto(title="Tears of Steel 2012 720p",infoHash=hash,fileIdx=2)))
+        val sources = repository.getStreams(item.copy(imdbId = imdb, title = "Tears of Steel")).toList().last().sources
+        val found = sources.filter { it.infoHash == hash }
+        assertEquals(2, found.size)
+        assertTrue(found.all { it.magnet.contains("tracker.example") })
+        assertEquals(3, found.single { it.provider == "Knaben" }.seeders)
+        assertEquals(2, found.single { it.provider == "Torrentio" }.fileIdx)
+    }
+
+    @Test
+    fun `open catalog shares only same hash public tracker hints and preserves provider and file index`() {
+        val hash = "a".repeat(40)
+        val other = "b".repeat(40)
+        fun magnet(h: String, tracker: String? = null) =
+            "magnet:?xt=urn:btih:$h" + (tracker?.let { "&tr=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: "")
+        fun source(id: String, h: String, tracker: String?, index: Int) =
+            AuthorizedTorrentSources.makeLink(magnet(h, tracker)).copy(
+                id = id, infoHash = h, fileIdx = index, provider = id, authorizedAddon = true)
+        val a = source("open:a", hash, "https://a.example/announce", 1)
+        val b = source("open:b", hash, "udp://b.example:1234/announce", 2)
+        val c = source("open:c", other, "https://c.example/announce", 1)
+        val privateAddon = source("configured", hash, "https://private.example/announce", 0)
+        val result = com.shieldstream.tv.data.repository.streams.mergeOpenSwarmHints(listOf(a,b,c,privateAddon))
+        assertEquals(listOf(a.id,b.id,c.id,privateAddon.id), result.map { it.id })
+        assertEquals(listOf(1,2,1,0), result.map { it.fileIdx })
+        assertTrue(result[0].magnet.contains("b.example"))
+        assertTrue(result[1].magnet.contains("a.example"))
+        assertFalse(result[0].magnet.contains("c.example"))
+        assertFalse(result[0].magnet.contains("private.example"))
+        assertEquals(c, result[2])
+        assertEquals(privateAddon, result[3])
+        assertTrue(com.shieldstream.tv.data.repository.streams.openTrackerHints(a.magnet, other).isEmpty())
+    }
+
     private fun streamBody(streams: List<TorrentioStreamDto>) =
         Json.encodeToString(TorrentioStreamResponse(streams)).toResponseBody()
 

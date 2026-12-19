@@ -159,6 +159,22 @@ class PrioritizeSourcesUseCaseTest {
         assertEquals(Quality.HD_720, prioritize(listOf(unknown), setOf(HdrType.SDR)).single().quality)
     }
 
+    @Test
+    fun `open catalog known peers outrank zero seeds without removing unknowns`() {
+        val hash = "a".repeat(40)
+        fun candidate(id: String, quality: Quality, seeds: Int?) =
+            source(id = "open:$id", quality = quality, isCached = false).copy(
+                infoHash = hash, magnet = "magnet:?xt=urn:btih:$hash",
+                seeders = seeds, authorizedAddon = true,
+            )
+        val result = prioritize(listOf(
+            candidate("zero", Quality.UHD_2160, 0),
+            candidate("unknown", Quality.FHD_1080, null),
+            candidate("live", Quality.HD_720, 5),
+        ), setOf(HdrType.SDR))
+        assertEquals(listOf("open:live", "open:unknown", "open:zero"), result.map { it.id })
+    }
+
     private fun source(
         id: String,
         title: String = id,

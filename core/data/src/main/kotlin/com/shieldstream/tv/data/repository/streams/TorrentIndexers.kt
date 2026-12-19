@@ -9,7 +9,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** Un torrent encontrado en un buscador: nombre, hash, tamaño en bytes y seeds (0 si el buscador no los da). */
-internal data class IndexerHit(val name: String, val hash: String, val size: Long, val seeders: Int)
+internal data class IndexerHit(val name: String, val hash: String, val size: Long, val seeders: Int, val trackers: List<String> = emptyList(), val hasSeedCount: Boolean = true)
 
 /**
  * Las peticiones a los buscadores de torrents propios (The Pirate Bay, Knaben, Nyaa). Solo devuelven lo que tiene un
@@ -26,7 +26,7 @@ internal class TorrentIndexers(private val torrentio: TorrentioApi, private val 
             val hash = o.optString("info_hash")
             // id 0 = "No results returned" de apibay.
             if (o.optString("id") == "0" || hash.isBlank() || hash.all { it == '0' }) null
-            else IndexerHit(o.optString("name"), hash, o.optLong("size"), o.optInt("seeders"))
+            else IndexerHit(o.optString("name"), hash, o.optLong("size"), o.optInt("seeders"), hasSeedCount = o.optString("seeders").toIntOrNull() != null)
         }
     }
 
@@ -42,7 +42,7 @@ internal class TorrentIndexers(private val torrentio: TorrentioApi, private val 
         return (0 until (hits?.length() ?: 0)).mapNotNull { i ->
             val h = hits!!.getJSONObject(i)
             val hash = h.optString("hash").ifBlank { Regex("btih:([a-fA-F0-9]{40})").find(h.optString("magnetUrl"))?.groupValues?.get(1).orEmpty() }
-            if (hash.length != 40) null else IndexerHit(h.optString("title"), hash, h.optLong("bytes"), h.optInt("seeders"))
+            if (hash.length != 40) null else IndexerHit(h.optString("title"), hash, h.optLong("bytes"), h.optInt("seeders"), openTrackerHints(h.optString("magnetUrl"), hash), h.optString("seeders").toIntOrNull() != null)
         }
     }
 
@@ -55,15 +55,17 @@ internal class TorrentIndexers(private val torrentio: TorrentioApi, private val 
             val name = Regex("[?&]dn=([^&]+)").find(params)?.groupValues?.get(1)
                 ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) } ?: return@mapNotNull null
             val size = Regex("[?&]xl=(\\d+)").find(params)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-            IndexerHit(name, m.groupValues[1], size, 0)
+            IndexerHit(name, m.groupValues[1], size, 0, openTrackerHints("magnet:?xt=urn:btih:${m.groupValues[1]}$params", m.groupValues[1]), hasSeedCount = false)
         }.toList()
     }
 
     /** El resultado con el formato de Torrentio, para mapearlo igual que el resto ([toStreamSource]). */
     fun dto(p: SourceProvider, hit: IndexerHit) = TorrentioStreamDto(
         name = "Bambi\n${hit.name}",
-        title = "${hit.name}\n👤 ${hit.seeders} 💾 ${"%.2f".format(java.util.Locale.US, hit.size / 1_073_741_824.0)} GB ⚙️ ${texts.get(p.titleResource)}",
+        title = "${hit.name}\n${if (hit.hasSeedCount) "👤 ${hit.seeders} " else ""}💾 ${"%.2f".format(java.util.Locale.US, hit.size / 1_073_741_824.0)} GB ⚙️ ${texts.get(p.titleResource)}",
         infoHash = hit.hash.lowercase(),
+        availability = hit.seeders.takeIf { hit.hasSeedCount },
+        sources = hit.trackers.map { "tracker:$it" },
     )
 
     private companion object {
