@@ -4,6 +4,7 @@ package main
 import (
     "context"
     "encoding/binary"
+    "expvar"
     "fmt"
     "io"
     "log"
@@ -186,7 +187,15 @@ func monitorDht(client *torrent.Client,path string) {
     }
 }
 
-func newClient(dir string, backing storage.ClientImpl, seeding, remote bool) (*torrent.Client,error) {
+// Interoperability profile for openly licensed media: try a standard BitTorrent
+// handshake first, retain the library's alternative obfuscated handshake support.
+// This does not change the cache, rate limits, or number of connections.
+func openConnectionProfile(c *torrent.ClientConfig) {
+    c.PreferNoEncryption = true
+    c.HandshakesTimeout = 8*time.Second
+}
+
+func newClient(dir string, backing storage.ClientImpl, seeding, remote bool, localProfile ...string) (*torrent.Client,error) {
     c := torrent.NewDefaultClientConfig()
     c.DefaultStorage = backing
     c.DataDir = dir
@@ -197,12 +206,25 @@ func newClient(dir string, backing storage.ClientImpl, seeding, remote bool) (*t
     c.DisableUTP = true
     c.DisableIPv6 = true
     c.NoDefaultPortForwarding = true
+    if len(localProfile)>0 {
+        switch localProfile[0] {
+        case "magnet-local-utp":
+            c.DisableTCP=true
+            c.DisableUTP=false
+            openConnectionProfile(c)
+        case "magnet-local-plain":
+            openConnectionProfile(c)
+            if seeding { c.DisableEncryption=true }
+        }
+    }
     if remote {
         c.SetListenAddr("0.0.0.0:0")
         c.NoDHT = false
         c.DisableTrackers = false
         c.DisablePEX = false
         c.DisableUTP = false
+        if dhtHintPath(dir)!="" { openConnectionProfile(c) }
+        fmt.Printf("CONNECT_CONFIG handshakeMs=%d preferredPlain=%t\n",c.HandshakesTimeout.Milliseconds(),c.PreferNoEncryption)
         if hints:=readDhtHints(dhtHintPath(dir),time.Now()); len(hints)>0 {
             defaultStartingNodes:=c.DhtStartingNodes
             c.DhtStartingNodes=func(network string) dht.StartingNodesGetter {
@@ -256,6 +278,33 @@ func magnetSpec(link string, known *metainfo.MetaInfo) (*torrent.TorrentSpec, bo
     return spec, true, nil
 }
 
+// Read the pinned torrent library's counters rather than logging addresses,
+// tracker URLs, peer IDs or full network errors.
+func torrentCounter(name string) int64 {
+    m,ok:=expvar.Get("torrent").(*expvar.Map)
+    if !ok { return 0 }
+    v,ok:=m.Get(name).(*expvar.Int)
+    if !ok { return 0 }
+    return v.Value()
+}
+func reportConnections() {
+    var tcp,utp,candidates int64
+    if m,ok:=expvar.Get("torrent").(*expvar.Map); ok {
+        m.Do(func(kv expvar.KeyValue) {
+            v,ok:=kv.Value.(*expvar.Int)
+            if !ok { return }
+            if strings.HasPrefix(kv.Key,"network dialed first: tcp") { tcp+=v.Value() }
+            if strings.HasPrefix(kv.Key,"network dialed first: udp") || strings.HasPrefix(kv.Key,"network dialed first: utp") { utp+=v.Value() }
+        })
+    }
+    if m,ok:=expvar.Get("peersAddedBySource").(*expvar.Map); ok {
+        m.Do(func(kv expvar.KeyValue) { if v,ok:=kv.Value.(*expvar.Int); ok { candidates+=v.Value() } })
+    }
+    fmt.Printf("CONNECT_STATS candidates=%d dialOK=%d dialFailed=%d tcp=%d utp=%d handshakeOK=%d\n",
+        candidates,torrentCounter("successful dials"),torrentCounter("unsuccessful dials"),tcp,utp,
+        torrentCounter("initiated conn with preferred header obfuscation")+torrentCounter("initiated conn with fallback header obfuscation"))
+}
+
 func reportMetadata(tor *torrent.Torrent, start time.Time) {
     stats := tor.Stats()
     var m runtime.MemStats
@@ -263,6 +312,7 @@ func reportMetadata(tor *torrent.Torrent, start time.Time) {
     fmt.Printf("DISCOVERY elapsed=%d active=%d pending=%d connecting=%d seeds=%d heap=%d\n",
         int(time.Since(start).Seconds()), stats.ActivePeers, stats.PendingPeers,
         stats.HalfOpenPeers, stats.ConnectedSeeders, m.HeapAlloc)
+    reportConnections()
     if m.HeapAlloc > 224<<20 {
         fmt.Println("FAIL memory safety limit")
         os.Exit(3)
@@ -294,17 +344,17 @@ func main() {
     if len(os.Args) < 3 || len(os.Args) > 5 { log.Fatal("expected metadata, work directory and mode") }
     mode := ""
     if len(os.Args) >= 4 { mode = os.Args[3] }
-    if mode != "" && mode != "remote" && mode != "stress" && mode != "magnet" && mode != "magnet-local" && mode != "magnet-local-known" { log.Fatal("invalid mode") }
+    if mode != "" && mode != "remote" && mode != "stress" && mode != "magnet" && mode != "magnet-local" && mode != "magnet-local-known" && mode != "magnet-local-plain" && mode != "magnet-local-utp" { log.Fatal("invalid mode") }
     strictFile := len(os.Args) == 5
     fileIndex := -1
     if strictFile {
-        if mode != "magnet" && mode != "magnet-local" && mode != "magnet-local-known" { log.Fatal("invalid file selection mode") }
+        if mode != "magnet" && mode != "magnet-local" && mode != "magnet-local-known" && mode != "magnet-local-plain" && mode != "magnet-local-utp" { log.Fatal("invalid file selection mode") }
         idx,e := strconv.Atoi(os.Args[4])
         if e != nil || idx < -1 || idx > 4095 { log.Fatal("invalid file selection") }
         fileIndex = idx
     }
     magnet := mode == "magnet"
-    magnetLocal := mode == "magnet-local" || mode == "magnet-local-known"
+    magnetLocal := mode == "magnet-local" || mode == "magnet-local-known" || mode == "magnet-local-plain" || mode == "magnet-local-utp"
     remote := mode == "remote" || magnet
     stress := mode == "stress"
     // A soft Go limit plus an independent emergency exit in the metrics loop.
@@ -358,7 +408,7 @@ func main() {
         raw, e := bencode.Marshal(info)
         if e != nil { log.Fatal(e) }
         meta = &metainfo.MetaInfo{InfoBytes:raw}
-        seeder, err = newClient(dir, localSeed{f,stat.Size()}, true, false)
+        seeder, err = newClient(dir, localSeed{f,stat.Size()}, true, false,mode)
         if err != nil { log.Fatal(err) }
         defer seeder.Close()
         seed, e := seeder.AddTorrent(meta)
@@ -367,7 +417,7 @@ func main() {
     }
 
     stor := torrstor.NewStorage(budget)
-    client, err := newClient(dir, guardedStorage{stor}, false, remote)
+    client, err := newClient(dir, guardedStorage{stor}, false, remote,mode)
     if err != nil { log.Fatal(err) }
     defer client.Close()
     if remote { go monitorDht(client,dhtHintPath(dir)) }
@@ -479,6 +529,7 @@ func main() {
         cancel()
         if err != nil { fmt.Println("FAIL no remote data within 100 seconds"); log.Fatal(err) }
     }
+    reportConnections()
     fmt.Printf("READY http://%s/fixture.mp4\n",listener.Addr())
     server := &http.Server{Handler:mux,ReadHeaderTimeout:5*time.Second}
     log.Fatal(server.Serve(listener))

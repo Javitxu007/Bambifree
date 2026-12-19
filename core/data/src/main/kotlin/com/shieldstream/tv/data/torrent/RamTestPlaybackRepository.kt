@@ -31,6 +31,7 @@ class RamTestPlaybackRepository @Inject constructor(
         val ready = CompletableDeferred<String>()
         @Volatile var url: String? = null
         @Volatile var dhtStatus = ""
+        @Volatile var connectStatus = ""
         @Volatile var phase = "Buscando conexiones P2P"
         @Volatile var metrics = "Buscando conexiones P2P..."
     }
@@ -191,6 +192,14 @@ class RamTestPlaybackRepository @Inject constructor(
                                     recordPlaybackDiagnostic(line)
                                 }
                             }
+                            line.startsWith("CONNECT_CONFIG ") -> recordPlaybackDiagnostic(line)
+                            line.startsWith("CONNECT_STATS ") -> {
+                                val v = line.split(' ').drop(1).mapNotNull { it.substringAfter('=').toLongOrNull() }
+                                if (v.size == 6) {
+                                    session.connectStatus = "Candidatos: ${v[0]} | TCP: ${v[3]} | uTP: ${v[4]} | Negociaciones OK: ${v[5]}"
+                                    recordPlaybackDiagnostic(line)
+                                }
+                            }
                             line.startsWith("DHT_REUSE ") -> {
                                 val count = line.substringAfter("count=").toIntOrNull()
                                 if (count != null) session.dhtStatus = "DHT: reutilizados $count nodos"
@@ -240,7 +249,8 @@ class RamTestPlaybackRepository @Inject constructor(
     override fun currentDiagnostics(): String? = active?.let {
         "Disco libre: ${freeMiB()} MiB (inicio: ${it.initial})\n" +
             (if (it.sourceLabel.isBlank()) "" else "${it.sourceLabel}\n") + it.metrics +
-            (if (it.url == null && it.dhtStatus.isNotBlank()) "\n${it.dhtStatus}" else "")
+            (if (it.url == null && it.dhtStatus.isNotBlank()) "\n${it.dhtStatus}" else "") +
+            (if (it.url == null && it.connectStatus.isNotBlank()) "\n${it.connectStatus}" else "")
     }
 
     override fun recordPlaybackDiagnostic(message: String) {
