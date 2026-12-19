@@ -1,0 +1,24 @@
+{
+  "id": "org.bichu.open-demo",
+  "version": "1.0.0",
+  "name": "Bichu · Addon abierto de prueba",
+  "description": "Fuente externa de prueba de una película abierta de Blender. Solo contenido autorizado.",
+  "resources": [
+    {
+      "name": "stream",
+      "types": [
+        "movie"
+      ],
+      "idPrefixes": [
+        "tt"
+      ]
+    }
+  ],
+  "types": [
+    "movie"
+  ],
+  "catalogs": [],
+  "idPrefixes": [
+    "tt"
+  ]
+}
