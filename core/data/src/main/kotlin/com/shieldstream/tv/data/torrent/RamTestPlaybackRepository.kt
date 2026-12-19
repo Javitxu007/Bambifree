@@ -30,6 +30,7 @@ class RamTestPlaybackRepository @Inject constructor(
     private class Session(val process: Process, val metadata: File, val initial: Long, val sourceLabel: String) {
         val ready = CompletableDeferred<String>()
         @Volatile var url: String? = null
+        @Volatile var dhtStatus = ""
         @Volatile var phase = "Buscando conexiones P2P"
         @Volatile var metrics = "Buscando conexiones P2P..."
     }
@@ -90,6 +91,11 @@ class RamTestPlaybackRepository @Inject constructor(
                                     if (total == 0) throw IOException("Documento vacío")
                                 }
                             }
+                        }
+                        // Only the public open fixtures/catalog share a bounded bootstrap cache.
+                        if ((source.id.startsWith("open:") && source.authorizedAddon && magnet) ||
+                            asset == "tears.torrent" || asset == "sintel.torrent") {
+                            File(work, "open-dht").createNewFile()
                         }
                         val mode = when {
                             magnet -> "magnet"
@@ -185,6 +191,17 @@ class RamTestPlaybackRepository @Inject constructor(
                                     recordPlaybackDiagnostic(line)
                                 }
                             }
+                            line.startsWith("DHT_REUSE ") -> {
+                                val count = line.substringAfter("count=").toIntOrNull()
+                                if (count != null) session.dhtStatus = "DHT: reutilizados $count nodos"
+                                recordPlaybackDiagnostic(line)
+                            }
+                            line.startsWith("DHT_STATUS ") -> {
+                                val v = line.split(' ').drop(1).mapNotNull { it.substringAfter('=').toIntOrNull() }
+                                if (v.size == 3) session.dhtStatus = "DHT: ${v[0]} nodos | Confirmados: ${v[1]}"
+                                // Keep enough history for startup diagnosis, not a long playback log.
+                                if (session.url == null) recordPlaybackDiagnostic(line)
+                            }
                             line.startsWith("DISCOVERY_CONFIG ") || line == "METADATA_BUNDLED" || line.startsWith("METADATA_READY ") -> recordPlaybackDiagnostic(line)
                             line == "WAIT_DATA" -> {
                                 session.phase = "Metadatos listos · esperando datos P2P"
@@ -222,7 +239,8 @@ class RamTestPlaybackRepository @Inject constructor(
 
     override fun currentDiagnostics(): String? = active?.let {
         "Disco libre: ${freeMiB()} MiB (inicio: ${it.initial})\n" +
-            (if (it.sourceLabel.isBlank()) "" else "${it.sourceLabel}\n") + it.metrics
+            (if (it.sourceLabel.isBlank()) "" else "${it.sourceLabel}\n") + it.metrics +
+            (if (it.url == null && it.dhtStatus.isNotBlank()) "\n${it.dhtStatus}" else "")
     }
 
     override fun recordPlaybackDiagnostic(message: String) {

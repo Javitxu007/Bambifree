@@ -17,6 +17,7 @@ import (
     "strconv"
     "time"
 
+    "github.com/anacrolix/dht/v2"
     "github.com/anacrolix/torrent"
     "github.com/anacrolix/torrent/bencode"
     "github.com/anacrolix/torrent/metainfo"
@@ -98,6 +99,93 @@ func (v *virtualVideo) ReadAt(p []byte, off int64) (int,error) {
     return total,nil
 }
 
+// Only open-catalog playback opts in. Cache bootstrap addresses, not torrent hashes,
+// content, peers for individual swarms, or a persistent DHT identity.
+const dhtHintLimit = 64
+const dhtHintTTL = 20*time.Minute
+
+func dhtHintPath(dir string) string {
+    if _, err := os.Stat(filepath.Join(dir,"open-dht")); err != nil { return "" }
+    return filepath.Join(filepath.Dir(dir),"open-dht-nodes.txt")
+}
+
+func publicDhtAddr(raw string) *net.UDPAddr {
+    host, portString, err := net.SplitHostPort(raw)
+    if err != nil { return nil }
+    ip := net.ParseIP(host).To4()
+    port, err := strconv.Atoi(portString)
+    if err != nil || port<1 || port>65535 || ip==nil || !ip.IsGlobalUnicast() || ip.IsPrivate() ||
+        ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip[0]==0 || ip[0]>=224 ||
+        (ip[0]==100 && ip[1]>=64 && ip[1]<=127) { return nil }
+    return &net.UDPAddr{IP:ip,Port:port}
+}
+
+func readDhtHints(path string, now time.Time) []dht.Addr {
+    if path=="" { return nil }
+    st, err := os.Stat(path)
+    if err!=nil || st.Size()>4096 || now.Sub(st.ModTime())<0 || now.Sub(st.ModTime())>dhtHintTTL { return nil }
+    raw, err := os.ReadFile(path)
+    if err!=nil || len(raw)>4096 { return nil }
+    seen := make(map[string]bool)
+    var out []dht.Addr
+    for _, line := range strings.Split(string(raw),"\n") {
+        addr:=publicDhtAddr(line)
+        if addr==nil || seen[addr.String()] { continue }
+        seen[addr.String()]=true
+        out=append(out,dht.NewAddr(addr))
+        if len(out)==dhtHintLimit { break }
+    }
+    return out
+}
+
+func saveDhtHints(path string, addrs []string) int {
+    if path=="" { return 0 }
+    seen:=make(map[string]bool)
+    var lines []string
+    for _, raw:=range addrs {
+        addr:=publicDhtAddr(raw)
+        if addr==nil || seen[addr.String()] { continue }
+        seen[addr.String()]=true
+        lines=append(lines,addr.String())
+        if len(lines)==dhtHintLimit { break }
+    }
+    if len(lines)==0 { return 0 }
+    temp,err:=os.CreateTemp(filepath.Dir(path),".open-dht-*")
+    if err!=nil { return 0 }
+    defer os.Remove(temp.Name())
+    _,err=temp.WriteString(strings.Join(lines,"\n")+"\n")
+    closeErr:=temp.Close()
+    if err!=nil || closeErr!=nil || os.Rename(temp.Name(),path)!=nil { return 0 }
+    return len(lines)
+}
+
+func monitorDht(client *torrent.Client,path string) {
+    tick:=time.NewTicker(5*time.Second)
+    defer tick.Stop()
+    count:=0
+    for {
+        select {
+        case <-client.Closed(): return
+        case <-tick.C:
+            nodes, good:=0,0
+            var addresses []string
+            for _, srv:=range client.DhtServers() {
+                if wrapper,ok:=srv.(torrent.AnacrolixDhtServerWrapper); ok {
+                    stats:=wrapper.Server.Stats()
+                    nodes+=stats.Nodes
+                    good+=stats.GoodNodes
+                    if stats.GoodNodes>0 && path!="" && count%3==0 {
+                        for _, node:=range wrapper.Server.Nodes() { addresses=append(addresses,node.Addr.UDP().String()) }
+                    }
+                }
+            }
+            saved:=saveDhtHints(path,addresses)
+            fmt.Printf("DHT_STATUS nodes=%d good=%d saved=%d\n",nodes,good,saved)
+            count++
+        }
+    }
+}
+
 func newClient(dir string, backing storage.ClientImpl, seeding, remote bool) (*torrent.Client,error) {
     c := torrent.NewDefaultClientConfig()
     c.DefaultStorage = backing
@@ -115,6 +203,18 @@ func newClient(dir string, backing storage.ClientImpl, seeding, remote bool) (*t
         c.DisableTrackers = false
         c.DisablePEX = false
         c.DisableUTP = false
+        if hints:=readDhtHints(dhtHintPath(dir),time.Now()); len(hints)>0 {
+            defaultStartingNodes:=c.DhtStartingNodes
+            c.DhtStartingNodes=func(network string) dht.StartingNodesGetter {
+                return func() ([]dht.Addr,error) {
+                    // Retain the library's original bootstrap hosts as well as recent public addresses.
+                    defaults,err:=defaultStartingNodes(network)()
+                    if err!=nil { return hints,nil }
+                    return append(append([]dht.Addr(nil),hints...),defaults...),nil
+                }
+            }
+            fmt.Printf("DHT_REUSE count=%d\n",len(hints))
+        }
     }
     c.EstablishedConnsPerTorrent = 16
     c.HalfOpenConnsPerTorrent = 8
@@ -270,6 +370,7 @@ func main() {
     client, err := newClient(dir, guardedStorage{stor}, false, remote)
     if err != nil { log.Fatal(err) }
     defer client.Close()
+    if remote { go monitorDht(client,dhtHintPath(dir)) }
     var tor *torrent.Torrent
     if magnet || magnetLocal {
         if magnetLocal { hash := meta.HashInfoBytes(); magnetLink = "magnet:?xt=urn:btih:" + hash.HexString() }
