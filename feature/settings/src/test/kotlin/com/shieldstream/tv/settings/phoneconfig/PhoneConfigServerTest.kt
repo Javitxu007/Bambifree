@@ -119,6 +119,24 @@ class PhoneConfigServerTest {
         assertTrue(server.lastSavedConfig.value == null)
     }
 
+    @Test
+    fun `single addon install endpoint requires token and returns saved addon count`() {
+        val manifest = "https://example.org/manifest.json"
+        val saved = config().copy(addons = listOf(PhoneAddonDto("fixture", "Open test", true)))
+        coEvery { controller.installAddon(manifest, PhoneConfigMode.EDIT) } returns PhoneConfigUpdateResult.Success(saved)
+        val connection = server.start("127.0.0.1")
+        val token = connection.url.substringAfter('#')
+        val body = """{"manifestUrl":"$manifest"}""".toRequestBody("application/json".toMediaType())
+        val request = Request.Builder().url("${connection.displayUrl}/api/addons/install").post(body)
+        client.newCall(request.build()).execute().use { assertEquals(401, it.code) }
+        client.newCall(request.header("Authorization", "Bearer $token").build()).execute().use { response ->
+            val raw = response.body!!.string()
+            assertEquals(raw, 200, response.code)
+            assertTrue(raw.contains("Open test"))
+        }
+        assertEquals(1, server.lastSavedConfig.value?.addons?.size)
+    }
+
     private fun config() = PhoneConfigDto(
         language = "en",
         debrid = DebridService.ALLDEBRID.name,

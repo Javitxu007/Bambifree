@@ -51,6 +51,37 @@ class AddonsViewModel @Inject constructor(
     private val _testStatus = MutableStateFlow<Map<String, AddonTestStatus>>(emptyMap())
     val testStatus: StateFlow<Map<String, AddonTestStatus>> = _testStatus.asStateFlow()
 
+    private val _demoStatus = MutableStateFlow(AddonTestStatus())
+    val demoStatus = _demoStatus.asStateFlow()
+
+    fun installOpenTestAddon() {
+        if (_demoStatus.value.checking) return
+        _demoStatus.value = AddonTestStatus(checking = true)
+        viewModelScope.launch {
+            val candidate = StremioAddons.parse(StremioAddons.OPEN_TEST_MANIFEST).single()
+            try {
+                when (val result = apiKeys.check(ApiService.AIOSTREAMS, candidate.manifestUrl)) {
+                    is KeyCheck.Invalid -> _demoStatus.value = AddonTestStatus(detail = result.message, error = true)
+                    is KeyCheck.Valid -> {
+                        val current = currentAddons()
+                        if (current.none { it.id == candidate.id }) {
+                            apiKeys.set(ApiService.AIOSTREAMS, StremioAddons.serialize(current + candidate))
+                        }
+                        val saved = currentAddons().any { it.id == candidate.id }
+                        _demoStatus.value = AddonTestStatus(
+                            detail = if (saved) "Addon abierto guardado. Busca Tears of Steel." else "No se ha podido guardar el addon.",
+                            error = !saved,
+                        )
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _demoStatus.value = AddonTestStatus(detail = "No se pudo conectar o guardar el addon.", error = true)
+            }
+        }
+    }
+
     fun openEditor(id: String? = null) {
         _editor.value = AddonEditor(id = id)
     }

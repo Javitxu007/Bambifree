@@ -75,7 +75,11 @@ internal class StreamSearch(
         }
         val sections = valid.mapIndexed { index, addon ->
             val sameHost = valid.count { it.host == addon.host }
-            val section = if (sameHost > 1) "${addon.host} · ${index + 1}" else addon.host
+            val section = when {
+                addon.manifestUrl == StremioAddons.OPEN_TEST_MANIFEST -> "Bichu · Addon abierto externo"
+                sameHost > 1 -> "${addon.host} · ${index + 1}"
+                else -> addon.host
+            }
             Request(addon.id, section) {
                 addons.streams(checkNotNull(addon.baseUrl), item, type, streamId, label = section, authorized = true)
             }

@@ -109,6 +109,11 @@ class PhoneConfigServer @Inject constructor(
                     else -> jsonResponse(Response.Status.METHOD_NOT_ALLOWED, mapOf("error" to "method_not_allowed"))
                 }
             }
+            if (session.uri == "/api/addons/install") {
+                if (!authorized(session.headers["authorization"])) return jsonResponse(Response.Status.UNAUTHORIZED, mapOf("error" to "unauthorized"))
+                if (session.method != Method.POST) return jsonResponse(Response.Status.METHOD_NOT_ALLOWED, mapOf("error" to "method_not_allowed"))
+                return installAddon(session)
+            }
             if (session.uri == "/api/addon-backup") {
                 if (!authorized(session.headers["authorization"])) return jsonResponse(Response.Status.UNAUTHORIZED, mapOf("error" to "unauthorized"))
                 return when (session.method) {
@@ -127,6 +132,30 @@ class PhoneConfigServer @Inject constructor(
                 }
                 Method.PUT -> update(session)
                 else -> jsonResponse(Response.Status.METHOD_NOT_ALLOWED, "{\"error\":\"method_not_allowed\"}")
+            }
+        }
+
+        private fun installAddon(session: IHTTPSession): Response {
+            val length = session.headers["content-length"]?.toLongOrNull()
+                ?: return jsonResponse(Response.Status.LENGTH_REQUIRED, mapOf("error" to "length_required"))
+            if (length !in 1..MAX_BODY_BYTES) return jsonResponse(Response.Status.PAYLOAD_TOO_LARGE, mapOf("error" to "too_large"))
+            return try {
+                val body = HashMap<String, String>()
+                session.parseBody(body)
+                val raw = body["postData"] ?: body["content"]?.let(::File)?.readText().orEmpty()
+                val request = json.decodeFromString(PhoneAddonInstallDto.serializer(), raw)
+                when (val result = runBlocking { controller.installAddon(request.manifestUrl, mode) }) {
+                    is PhoneConfigUpdateResult.Success -> {
+                        _lastConfig.value = result.config
+                        _lastSavedConfig.value = result.config
+                        jsonResponse(Response.Status.OK, result.config)
+                    }
+                    is PhoneConfigUpdateResult.ValidationFailed -> jsonResponse(Response.Status.BAD_REQUEST, mapOf("errors" to result.errors))
+                }
+            } catch (_: kotlinx.serialization.SerializationException) {
+                jsonResponse(Response.Status.BAD_REQUEST, mapOf("error" to "Solicitud de addon no válida."))
+            } catch (_: Exception) {
+                jsonResponse(Response.Status.INTERNAL_ERROR, mapOf("error" to "No se pudo guardar el addon en la TV."))
             }
         }
 

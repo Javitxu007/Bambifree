@@ -156,11 +156,27 @@ async function importAddonBackup(file){
     render();status(config.language==='es'?'Copia restaurada en la TV.':'Backup restored on the TV.','success');
   }catch(e){status(e.message,'error')}finally{saving=false;$('save').disabled=false}
 }
+let addonInstallMessage='',addonInstallError=false;
+async function installSingleAddon(url,change){
+  if(saving||!url.trim())return;
+  if(!confirm(config.language==='es'?'¿Confirmas que es un addon para contenido autorizado?':'Confirm this addon is for authorized content?'))return;
+  saving=true;addonInstallMessage=config.language==='es'?'Comprobando y guardando addon en la TV…':'Checking and saving addon on TV…';addonInstallError=false;render();
+  try{
+    const response=await fetch('/api/addons/install',{method:'POST',headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json','Cache-Control':'no-cache'},body:JSON.stringify({manifestUrl:url.trim()})});
+    let body={};try{body=await response.json()}catch{}
+    if(!response.ok)throw new Error(body.error||Object.values(body.errors||{})[0]||('HTTP '+response.status));
+    config=body;
+    if(change)addonChanges=addonChanges.filter(item=>item!==change);
+    addonInstallMessage=(config.language==='es'?'Guardado en la TV. Addons instalados: ':'Saved on TV. Installed addons: ')+config.addons.length;
+  }catch(error){addonInstallMessage=error.message||t.saveError;addonInstallError=true}
+  finally{saving=false;render()}
+}
 function renderAddonsCard(){
   const card=element('section','card');card.dataset.service='ADDONS';
   const top=element('div','row'),heading=element('div','grow');
   heading.append(element('label','',t.addons));
   top.append(heading,element('div','key-status',config.addons.length+' / '+t.addons));card.append(top);
+  if(addonInstallMessage)card.append(element('p',addonInstallError?'field-error error':'success',addonInstallMessage));
   card.append(element("p","muted","Añade únicamente manifests de servicios que ofrezcan contenido propio o autorizado. No requiere servicios de pago."));
   const openRow=element('label','check'),openCheck=document.createElement('input');openCheck.type='checkbox';openCheck.checked=config.openMoviesEnabled!==false;openCheck.onchange=()=>config.openMoviesEnabled=openCheck.checked;openRow.append(openCheck,element('span','','Blender · Creative Commons'));card.append(openRow);
   if(!config.addons.length&&!addonChanges.length)card.append(element('p','muted',t.noAddons));
@@ -204,13 +220,15 @@ function renderAddonsCard(){
     input.placeholder=t.newManifest;input.value=change.value||'';input.setAttribute('aria-label',t.newManifest);
     input.addEventListener('input',()=>{change.value=input.value;const error=row.querySelector('.field-error');if(error)error.remove();setText('form-error','')});
     const remove=element('button','secondary',t.removeAddon);remove.type='button';remove.addEventListener('click',()=>{addonChanges.splice(index,1);render()});
-    row.append(input,remove);card.append(row);
+    const install=element('button','secondary',config.language==='es'?'Guardar este addon':'Save this addon');
+    install.type='button';install.disabled=saving;install.onclick=()=>installSingleAddon(change.value||'',change);
+    row.append(input,install,remove);card.append(row);
   });
   const add=element('button','secondary',t.addAddon);add.type='button';
   add.addEventListener('click',()=>{addonChanges.push({id:null,value:'',remove:false});render()});card.append(add);
   const demo=element('button','secondary',config.language==='es'?'Añadir addon abierto de prueba':'Add open test addon');
   demo.type='button';demo.style.marginLeft='8px';
-  demo.onclick=()=>{addonChanges.push({id:null,value:'https://raw.githubusercontent.com/Javitxu007/Bambifree/ebb5925f61f3637b1f5263553966924c93009e02/examples/authorized-addon/manifest.json',remove:false});render()};
+  demo.disabled=saving;demo.onclick=()=>installSingleAddon('https://raw.githubusercontent.com/Javitxu007/Bambifree/ebb5925f61f3637b1f5263553966924c93009e02/examples/authorized-addon/manifest.json',null);
   card.append(demo);
   const backupActions=element('div','row');backupActions.style.marginTop='16px';backupActions.style.flexWrap='wrap';
   const exportButton=element('button','secondary',config.language==='es'?'Guardar copia de addons':'Back up addons');
@@ -283,6 +301,7 @@ function showErrors(error){
       const card=document.querySelector(selector);if(card)card.append(element('p','field-error',message))
     }
     setText('form-error',t.invalid);status(t.saveError,'error');
+    const first=document.querySelector('.field-error');if(first)first.scrollIntoView({block:'center',behavior:'smooth'});
   }else{
     const disconnected=!error.status||error.status===401||error.status===410;
     setText('form-error',disconnected?t.network:(error.message||t.saveError));status(disconnected?t.network:t.saveError,'error');

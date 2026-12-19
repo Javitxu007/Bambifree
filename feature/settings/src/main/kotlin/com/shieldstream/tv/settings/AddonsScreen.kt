@@ -77,6 +77,7 @@ fun AddonsScreen(
     val editor by viewModel.editor.collectAsStateWithLifecycle()
     val testStatus by viewModel.testStatus.collectAsStateWithLifecycle()
     val metadata by viewModel.metadata.collectAsStateWithLifecycle()
+    val demo by viewModel.demoStatus.collectAsStateWithLifecycle()
     var actionsFor by remember { mutableStateOf<StremioAddon?>(null) }
     val firstRequester = remember { FocusRequester() }
     LaunchedEffect(actionsFor, editor) {
@@ -128,6 +129,19 @@ fun AddonsScreen(
                         onClick = { actionsFor = addon },
                         modifier = if (index == 0) Modifier.focusRequester(firstRequester) else Modifier,
                     )
+                }
+                item {
+                    TvButton(
+                        text = "Instalar addon abierto de prueba",
+                        onClick = viewModel::installOpenTestAddon,
+                        enabled = !demo.checking,
+                    )
+                    if (demo.checking || demo.detail != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(if (demo.checking) "Comprobando manifest…" else demo.detail.orEmpty(),
+                            color = if (demo.error) AppColors.Error else AppColors.Success,
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
                 item {
                     AddonCard(

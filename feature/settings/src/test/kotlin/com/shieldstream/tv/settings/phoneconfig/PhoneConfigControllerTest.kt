@@ -306,6 +306,29 @@ class PhoneConfigControllerTest {
         coVerify(exactly = 0) { apiKeys.set(any(), any()) }
     }
 
+    @Test
+    fun `single addon install confirms persistent state and does not change unrelated keys`() = runTest {
+        val manifest = "https://example.org/manifest.json"
+        val keys = MutableStateFlow<Map<ApiService, String?>>(mapOf(ApiService.TMDB to "private-key"))
+        every { apiKeys.keys } returns keys
+        val id = StremioAddons.parse(manifest).single().id
+        coEvery { apiKeys.check(ApiService.AIOSTREAMS, manifest) } returns KeyCheck.Valid("Compatible")
+        coEvery { apiKeys.set(ApiService.AIOSTREAMS, manifest) } coAnswers { keys.value = keys.value + (ApiService.AIOSTREAMS to manifest) }
+        val result = controller.installAddon(manifest) as PhoneConfigUpdateResult.Success
+        assertEquals(id, result.config.addons.single().id)
+        assertEquals("private-key", keys.value[ApiService.TMDB])
+        coVerify(exactly = 1) { settings.setDisabledAddonIds(emptySet()) }
+        coVerify(exactly = 0) { settings.setLightweightUi(any()) }
+        coVerify(exactly = 0) { apiKeys.set(ApiService.TMDB, any()) }
+    }
+
+    @Test
+    fun `single addon install does not say saved when storage did not update`() = runTest {
+        val manifest = "https://example.org/manifest.json"
+        coEvery { apiKeys.check(ApiService.AIOSTREAMS, manifest) } returns KeyCheck.Valid("Compatible")
+        assertTrue(controller.installAddon(manifest) is PhoneConfigUpdateResult.ValidationFailed)
+    }
+
     private fun update(
         providers: List<String> = SourceProvider.entries.map { it.name },
         lightweightUi: Boolean = false,

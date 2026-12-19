@@ -62,6 +62,9 @@ data class PhoneAddonBackupDto(
 )
 
 @Serializable
+data class PhoneAddonInstallDto(val manifestUrl: String)
+
+@Serializable
 data class PhoneAddonUpdateDto(
     val id: String? = null,
     val value: String? = null,
@@ -134,6 +137,27 @@ class PhoneConfigController @Inject constructor(
 
     // Only the explicit, authenticated backup endpoint exposes manifest URLs.
     // Other service keys are never included in the exported document.
+    suspend fun installAddon(manifestUrl: String, mode: PhoneConfigMode = PhoneConfigMode.EDIT): PhoneConfigUpdateResult {
+        val candidate = StremioAddons.parse(manifestUrl).singleOrNull()
+        if (candidate == null || !candidate.isValid)
+            return PhoneConfigUpdateResult.ValidationFailed(mapOf("addon:0" to "URL del manifest no válida."))
+        val current = StremioAddons.parse(apiKeys.keys.value[ApiService.AIOSTREAMS].orEmpty())
+        if (current.none { it.id == candidate.id }) {
+            if (current.size >= 32) return PhoneConfigUpdateResult.ValidationFailed(mapOf("addon:0" to "Máximo de 32 addons."))
+            when (val result = apiKeys.check(ApiService.AIOSTREAMS, candidate.manifestUrl)) {
+                is KeyCheck.Invalid -> return PhoneConfigUpdateResult.ValidationFailed(mapOf("addon:0" to result.message))
+                is KeyCheck.Valid -> addonTestResults[candidate.id] = result.detail ?: "Manifest compatible"
+            }
+            apiKeys.set(ApiService.AIOSTREAMS, StremioAddons.serialize(current + candidate))
+        }
+        val persisted = StremioAddons.parse(apiKeys.keys.value[ApiService.AIOSTREAMS].orEmpty())
+        if (persisted.none { it.id == candidate.id })
+            return PhoneConfigUpdateResult.ValidationFailed(mapOf("addon:0" to "El addon no se ha guardado en la TV."))
+        settings.setDisabledAddonIds(settings.disabledAddonIds.first() - candidate.id)
+        settings.setSourceProviders(settings.sourceProviders.first() + SourceProvider.AIOSTREAMS)
+        return PhoneConfigUpdateResult.Success(snapshot(mode))
+    }
+
     suspend fun backupAddons(): PhoneAddonBackupDto {
         val addons = StremioAddons.parse(apiKeys.keys.value[ApiService.AIOSTREAMS].orEmpty()).filter { it.isValid }
         val disabled = settings.disabledAddonIds.first()

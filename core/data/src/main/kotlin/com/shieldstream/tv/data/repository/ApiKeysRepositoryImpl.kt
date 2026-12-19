@@ -149,7 +149,13 @@ class ApiKeysRepositoryImpl @Inject constructor(
                 val body = torrentioApi.raw("$base/manifest.json").use { it.string() }
                 val root = Json.parseToJsonElement(body) as? JsonObject ?: return@mapNotNull null
                 val types = addonStreamTypes(root)
-                if (types.isEmpty()) null else base to types
+                if (types.isEmpty()) null else {
+                    addonMetadata[base] = StremioAddonMetadata(
+                        name = (root["name"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() },
+                        logoUrl = (root["logo"] as? JsonPrimitive)?.contentOrNull?.let { resolveAddonLogo(base, it) },
+                    )
+                    base to types
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {

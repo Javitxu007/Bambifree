@@ -1,4 +1,4 @@
-name: Bambi by Bichu RAM RC9
+name: Bambi by Bichu RAM RC10
 on:
   push:
     branches: [experiment/ram-engine-validation]
@@ -208,7 +208,7 @@ jobs:
           file "$dest/libbambi_ram_lab.so"
           echo 1 > .public_build
           bash ./gradlew --no-daemon :core:model:test :core:domain:test :app:assembleDebug
-          bash ./gradlew --no-daemon :feature:settings:testDebugUnitTest --tests "*AuthorizedLibraryTest" --tests "*PhoneConfigControllerTest"
+          bash ./gradlew --no-daemon :feature:settings:testDebugUnitTest --tests "*AuthorizedLibraryTest" --tests "*PhoneConfigControllerTest" --tests "*PhoneConfigServerTest"
           bash ./gradlew --no-daemon :core:data:testDebugUnitTest --tests "*CatalogRepositoryStreamsTest" --tests "*ApiKeysRepositoryImplTest"
           apk=app/build/outputs/apk/debug/app-debug.apk
           unzip -Z1 "$apk" | grep -Fx lib/armeabi-v7a/libbambi_ram_lab.so
@@ -221,6 +221,6 @@ jobs:
           if unzip -Z1 "$apk" | grep -q 'libstream_server.so'; then echo 'Legacy engine unexpectedly packaged'; exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
-          name: Bambi-by-Bichu-RAM-RC9
+          name: Bambi-by-Bichu-RAM-RC10
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
