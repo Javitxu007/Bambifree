@@ -19,6 +19,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import com.shieldstream.tv.network.dto.TorrentioStreamDto
 
 /**
  * Addons de Stremio: los que añade el usuario (Ajustes → Addons) y Comet, que se configura solo con el debrid activo.
@@ -81,7 +86,10 @@ internal class AddonStreams(
         directLinks: Boolean = true,
         authorized: Boolean = false,
     ): List<StreamSource> {
-        val streams = titles.withoutOtherShows(torrentio.streamsAt("$base/stream/$type/$streamId.json").streams, item)
+        val endpoint = "$base/stream/$type/$streamId.json"
+        val response = if (authorized) readCompatibleStreams(endpoint)
+            else torrentio.streamsAt(endpoint).streams
+        val streams = titles.withoutOtherShows(response, item)
         return streams.mapNotNull { s ->
             // Some providers mix an informational error entry with valid playable results.
             if (s.isDebridError()) return@mapNotNull null
@@ -90,9 +98,25 @@ internal class AddonStreams(
             if (url?.contains("/resolve/", ignoreCase = true) == true) return@mapNotNull null
 
             if (!authorized || !directLinks) return@mapNotNull null
-            s.toAuthorizedAddonSource(item, label)
+            runCatching { s.toAuthorizedAddonSource(item, label) }.getOrNull()
         }
     }
+
+    private suspend fun readCompatibleStreams(endpoint: String): List<TorrentioStreamDto> {
+        val body = torrentio.raw(endpoint).use { response ->
+            val source = response.source()
+            require(!source.request(2L * 1024 * 1024 + 1)) { "Respuesta del addon demasiado grande." }
+            source.readUtf8()
+        }
+        val root = streamJson.parseToJsonElement(body) as? JsonObject ?: error("Respuesta de addon no válida.")
+        val entries = root["streams"] as? JsonArray ?: error("El addon no devolvió una lista de fuentes.")
+        // One malformed entry must not hide otherwise playable sources in the same response.
+        return entries.take(500).mapNotNull { entry ->
+            runCatching { streamJson.decodeFromJsonElement<TorrentioStreamDto>(entry) }.getOrNull()
+        }
+    }
+
+    private val streamJson = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
     private fun addonLabel(base: String, count: Int): String =
         if (count <= 1) texts.get(StringsR.string.data_the_stremio_addon)

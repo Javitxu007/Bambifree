@@ -208,6 +208,10 @@ function renderAddonsCard(){
   });
   const add=element('button','secondary',t.addAddon);add.type='button';
   add.addEventListener('click',()=>{addonChanges.push({id:null,value:'',remove:false});render()});card.append(add);
+  const demo=element('button','secondary',config.language==='es'?'Añadir addon abierto de prueba':'Add open test addon');
+  demo.type='button';demo.style.marginLeft='8px';
+  demo.onclick=()=>{addonChanges.push({id:null,value:'https://raw.githubusercontent.com/Javitxu007/Bambifree/ebb5925f61f3637b1f5263553966924c93009e02/examples/authorized-addon/manifest.json',remove:false});render()};
+  card.append(demo);
   const backupActions=element('div','row');backupActions.style.marginTop='16px';backupActions.style.flexWrap='wrap';
   const exportButton=element('button','secondary',config.language==='es'?'Guardar copia de addons':'Back up addons');
   exportButton.type='button';exportButton.onclick=exportAddonBackup;

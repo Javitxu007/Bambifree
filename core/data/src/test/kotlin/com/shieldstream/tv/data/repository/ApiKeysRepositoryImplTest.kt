@@ -56,6 +56,28 @@ class ApiKeysRepositoryImplTest {
     }
 
     @Test
+    fun `movie addon installation checks the manifest instead of an unrelated movie`() = runTest {
+        coEvery { torrentio.raw("https://demo.example/manifest.json") } returns
+            """{"name":"Open films","types":["movie"],"resources":["stream"],"idPrefixes":["tt"]}""".toResponseBody()
+        assertTrue(repository.check(ApiService.AIOSTREAMS, "https://demo.example/manifest.json") is KeyCheck.Valid)
+        coVerify(exactly = 0) { torrentio.streamsAt(any()) }
+    }
+
+    @Test
+    fun `series-only resource object is compatible`() = runTest {
+        coEvery { torrentio.raw("https://series.example/manifest.json") } returns
+            """{"types":["series"],"resources":[{"name":"stream","types":["series"],"idPrefixes":["tt"]}]}""".toResponseBody()
+        assertTrue(repository.check(ApiService.AIOSTREAMS, "https://series.example/manifest.json") is KeyCheck.Valid)
+    }
+
+    @Test
+    fun `catalog without streams is not a playback addon`() = runTest {
+        coEvery { torrentio.raw("https://catalog.example/manifest.json") } returns
+            """{"types":["movie"],"resources":["catalog"]}""".toResponseBody()
+        assertTrue(repository.check(ApiService.AIOSTREAMS, "https://catalog.example/manifest.json") is KeyCheck.Invalid)
+    }
+
+    @Test
     fun `AllDebrid validation uses its account API without Torrentio`() = runTest {
         coEvery { allDebrid.user("Bearer valid-key") } returns AllDebridResponse(
             status = "success",

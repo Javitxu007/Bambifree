@@ -18,6 +18,10 @@ import com.shieldstream.tv.model.AuthorizedTorrentSources
 import com.shieldstream.tv.network.dto.TorrentioStreamDto
 import com.shieldstream.tv.network.dto.TorrentioStreamResponse
 import org.junit.Assert.assertEquals
+import okhttp3.ResponseBody.Companion.toResponseBody
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import com.shieldstream.tv.model.Episode
 import org.junit.Assert.assertFalse
 import io.mockk.every
 import io.mockk.mockk
@@ -76,7 +80,7 @@ class CatalogRepositoryStreamsTest {
         // Old provider preference deliberately excludes the addon. Installation is the opt-in.
         every { settings.sourceProviders } returns MutableStateFlow(emptySet())
         every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns "https://example.org/manifest.json"
-        coEvery { torrentio.streamsAt("https://example.org/stream/movie/tt1234567.json") } returns TorrentioStreamResponse(
+        coEvery { torrentio.raw("https://example.org/stream/movie/tt1234567.json") } returns streamBody(
             listOf(
                 TorrentioStreamDto(name="Castellano",title="Example Movie 1080p",infoHash=hash,fileIdx=2,sources=listOf("tracker:https://example.org/announce")),
                 TorrentioStreamDto(name="Castellano",title="Example Movie 720p",infoHash=hash,fileIdx=3),
@@ -100,8 +104,8 @@ class CatalogRepositoryStreamsTest {
     fun `one failed addon does not hide another configured addon`() = runTest {
         every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns
             "https://first.example.org/manifest.json https://second.example.org/manifest.json"
-        coEvery { torrentio.streamsAt("https://first.example.org/stream/movie/tt1234567.json") } throws java.io.IOException("test")
-        coEvery { torrentio.streamsAt("https://second.example.org/stream/movie/tt1234567.json") } returns TorrentioStreamResponse(
+        coEvery { torrentio.raw("https://first.example.org/stream/movie/tt1234567.json") } throws java.io.IOException("test")
+        coEvery { torrentio.raw("https://second.example.org/stream/movie/tt1234567.json") } returns streamBody(
             listOf(TorrentioStreamDto(title="Example Movie",url="https://second.example.org/video.mp4"))
         )
         val result = repository.getStreams(item).toList().last()
@@ -142,8 +146,23 @@ class CatalogRepositoryStreamsTest {
         every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns manifest
         every { settings.disabledAddonIds } returns MutableStateFlow(setOf(com.shieldstream.tv.domain.StremioAddons.parse(manifest).single().id))
         assertTrue(repository.getStreams(item).toList().last().sources.isEmpty())
-        coVerify(exactly = 0) { torrentio.streamsAt(any()) }
+        coVerify(exactly = 0) { torrentio.raw(any()) }
     }
+
+    @Test
+    fun `series endpoint uses season and episode and tolerates mixed response entries`() = runTest {
+        every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns "https://example.org/manifest.json"
+        coEvery { torrentio.raw("https://example.org/stream/series/tt1234567:2:4.json") } returns
+            """{"streams":[{"name":null,"title":null,"url":"https://example.org/own-episode.mp4"},{"infoHash":42,"fileIdx":"invalid"},{"name":"Original","infoHash":"${"b".repeat(40)}","fileIdx":4}]}""".toResponseBody()
+        val episode = Episode(2, 4, "Episode", "", null, null)
+        val result = repository.getStreams(item.copy(type = MediaType.TV), episode).toList().last()
+        assertEquals(2, result.sources.size)
+        assertTrue(result.sources.any { it.directUrl == "https://example.org/own-episode.mp4" })
+        assertTrue(result.sources.any { it.fileIdx == 4 && AuthorizedTorrentSources.isRamSource(it) })
+    }
+
+    private fun streamBody(streams: List<TorrentioStreamDto>) =
+        Json.encodeToString(TorrentioStreamResponse(streams)).toResponseBody()
 
     private val item = CatalogItem(
         id = "not-numeric",

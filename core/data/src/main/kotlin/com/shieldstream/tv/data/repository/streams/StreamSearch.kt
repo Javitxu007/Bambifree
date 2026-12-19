@@ -96,7 +96,13 @@ internal class StreamSearch(
             val unavailable = sections.mapNotNull { (id, section) ->
                 val result = results[id] ?: return@mapNotNull null
                 when {
-                    result.isFailure -> section to "No ha respondido o su respuesta no es compatible."
+                    result.isFailure -> section to when {
+                        result.exceptionOrNull() is TimeoutCancellationException -> "Tiempo de espera agotado."
+                        result.exceptionOrNull()?.message?.contains("HTTP 404") == true -> "No ofrece fuentes para este título (404)."
+                        result.exceptionOrNull()?.message?.contains("HTTP 401") == true ||
+                            result.exceptionOrNull()?.message?.contains("HTTP 403") == true -> "Acceso al addon rechazado (revisa su configuración)."
+                        else -> "No ha respondido o su respuesta no es compatible."
+                    }
                     result.getOrNull().isNullOrEmpty() -> section to "No hay vídeos compatibles para este título."
                     else -> null
                 }

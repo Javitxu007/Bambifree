@@ -21,6 +21,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -140,17 +143,42 @@ class ApiKeysRepositoryImpl @Inject constructor(
 
     private suspend fun checkAioStreams(url: String): KeyCheck {
         val bases = aioStreamBases(url)
-        if (bases.isEmpty()) {
-            return KeyCheck.Invalid(texts.get(StringsR.string.data_paste_the_manifest_url_ends_in_manifest))
+        if (bases.isEmpty()) return KeyCheck.Invalid(texts.get(StringsR.string.data_paste_the_manifest_url_ends_in_manifest))
+        val compatible = bases.mapNotNull { base ->
+            try {
+                val body = torrentioApi.raw("$base/manifest.json").use { it.string() }
+                val root = Json.parseToJsonElement(body) as? JsonObject ?: return@mapNotNull null
+                val types = addonStreamTypes(root)
+                if (types.isEmpty()) null else base to types
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
         }
-        val counts = bases.map { base -> runCatching { torrentioApi.streamsAt("$base/stream/movie/tt0111161.json").streams.size }.getOrNull() }
-        val failed = counts.count { it == null }
-        if (failed == bases.size) return KeyCheck.Invalid(texts.get(StringsR.string.data_no_addon_is_responding))
-        val total = counts.filterNotNull().sum()
-        return KeyCheck.Valid(
-            if (bases.size == 1) texts.get(StringsR.string.data_test_sources, total)
-            else texts.get(StringsR.string.data_addons_test_sources, bases.size - failed, bases.size, total),
-        )
+        if (compatible.isEmpty()) return KeyCheck.Invalid("El manifiesto no responde o no anuncia fuentes compatibles de películas/series (IMDb).")
+        val types = compatible.flatMap { it.second }.distinct()
+        val detail = types.joinToString(" / ") { if (it == "movie") "películas" else "series" }
+        return KeyCheck.Valid("Manifest compatible: $detail. Las fuentes se consultan al seleccionar cada título.")
+    }
+
+    /** Stremio allows a string resource or an object with its own supported types and ID prefixes. */
+    private fun addonStreamTypes(manifest: JsonObject): Set<String> {
+        fun strings(value: kotlinx.serialization.json.JsonElement?): List<String>? =
+            (value as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        val manifestTypes = strings(manifest["types"]).orEmpty()
+        val manifestPrefixes = strings(manifest["idPrefixes"])
+        val resources = manifest["resources"] as? JsonArray ?: return emptySet()
+        return resources.flatMap { resource ->
+            val obj = resource as? JsonObject
+            val name = if (obj == null) (resource as? JsonPrimitive)?.contentOrNull
+                else (obj["name"] as? JsonPrimitive)?.contentOrNull
+            if (name != "stream") return@flatMap emptyList()
+            val prefixes = strings(obj?.get("idPrefixes")) ?: manifestPrefixes
+            if (!prefixes.isNullOrEmpty() && prefixes.none { "tt".startsWith(it) || it.startsWith("tt") }) return@flatMap emptyList()
+            val types = strings(obj?.get("types")) ?: manifestTypes
+            types.filter { it == "movie" || it == "series" }
+        }.toSet()
     }
 
     private fun checkSubDl(key: String): KeyCheck {
