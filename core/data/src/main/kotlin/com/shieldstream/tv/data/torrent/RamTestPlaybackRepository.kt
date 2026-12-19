@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.StatFs
 import com.shieldstream.tv.domain.TorrentPlaybackRepository
+import com.shieldstream.tv.data.repository.streams.VerifiedOpenHashes
 import com.shieldstream.tv.model.AuthorizedTorrentSources
 import com.shieldstream.tv.model.RamTestSources
 import com.shieldstream.tv.model.StreamSource
@@ -26,9 +27,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 class RamTestPlaybackRepository @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : TorrentPlaybackRepository {
-    private class Session(val process: Process, val metadata: File, val initial: Long) {
+    private class Session(val process: Process, val metadata: File, val initial: Long, val sourceLabel: String) {
         val ready = CompletableDeferred<String>()
         @Volatile var url: String? = null
+        @Volatile var phase = "Buscando conexiones P2P"
         @Volatile var metrics = "Buscando conexiones P2P..."
     }
     private val lock = Any()
@@ -54,6 +56,17 @@ class RamTestPlaybackRepository @Inject constructor(
                             context.assets.open(asset).use { input -> meta.outputStream().use { input.copyTo(it) } }
                         } else if (magnet) {
                             meta.writeText(source.magnet)
+                            val hash = AuthorizedTorrentSources.hexInfoHash(source.magnet)
+                            if (source.id.startsWith("open:") && hash != null) {
+                                val verifiedAsset = when (hash) {
+                                    VerifiedOpenHashes.byImdb["tt2285752"] -> "tears.torrent"
+                                    VerifiedOpenHashes.byImdb["tt1727587"] -> "sintel.torrent"
+                                    else -> null
+                                }
+                                verifiedAsset?.let { name ->
+                                    context.assets.open(name).use { input -> File(work, "verified.torrent").outputStream().use { input.copyTo(it) } }
+                                }
+                            }
                         } else {
                             val uri = Uri.parse(requireNotNull(source.localTorrentUri))
                             check(uri.scheme == "content") { "Documento no válido" }
@@ -93,7 +106,12 @@ class RamTestPlaybackRepository @Inject constructor(
                         val command = mutableListOf(executable.absolutePath, meta.absolutePath, work.absolutePath, mode)
                         if (source.authorizedAddon && magnet) command.add((source.fileIdx ?: -1).toString())
                         val process = ProcessBuilder(command).directory(work).redirectErrorStream(true).start()
-                        Session(process, meta, freeMiB()).also {
+                        val publicSource = source.id.startsWith("open:")
+                        val label = if (publicSource) {
+                            val hash = AuthorizedTorrentSources.hexInfoHash(source.magnet)?.take(12) ?: "?"
+                            "${source.provider} · $hash · archivo ${source.fileIdx ?: "auto"}"
+                        } else ""
+                        Session(process, meta, freeMiB(), label).also {
                             started = it
                             active = it
                         }
@@ -102,6 +120,7 @@ class RamTestPlaybackRepository @Inject constructor(
                         throw e
                     }
                 }
+                recordPlaybackDiagnostic("RAM_START " + session.sourceLabel.ifBlank { "authorized" })
                 readOutput(session)
                 val url = withTimeoutOrNull(if (magnet) 170_000L else 110_000L) { session.ready.await() }
                     ?: throw IOException("Tiempo agotado esperando datos P2P. Prueba otra fuente.")
@@ -128,13 +147,16 @@ class RamTestPlaybackRepository @Inject constructor(
                                 val url = line.removePrefix("READY ")
                                 if (READY_URL.matches(url)) {
                                     session.url = url
+                                    session.phase = "Reproducción preparada"
+                                    recordPlaybackDiagnostic("RAM_READY")
                                     session.ready.complete(url)
                                 }
                             }
                             line.startsWith("METRICS ") -> {
                                 val v = line.split(' ').drop(1).mapNotNull { it.substringAfter('=').toLongOrNull() }
                                 if (v.size == 4) {
-                                    session.metrics = "Caché RAM: ${v[0] shr 20} MiB | Pico: ${v[1] shr 20} MiB | Heap: ${v[2] shr 20} MiB | Peers: ${v[3]}"
+                                    session.metrics = (if (session.url == null) "${session.phase}\n" else "") +
+                                        "Caché RAM: ${v[0] shr 20} MiB | Pico: ${v[1] shr 20} MiB | Heap: ${v[2] shr 20} MiB | Peers: ${v[3]}"
                                 }
                             }
                             line.startsWith("FAIL ") -> {
@@ -144,12 +166,31 @@ class RamTestPlaybackRepository @Inject constructor(
                                     line.contains("unsupported metadata") -> "Metadatos torrent incompatibles"
                                     line.contains("no compatible video") -> "No se encontró un vídeo compatible"
                                     line.contains("file selection") -> "Esta fuente no identifica un archivo de vídeo inequívoco; prueba otra."
-                                    else -> "Motor detenido por protección de memoria"
+                                    line.contains("memory safety") -> "Motor detenido por protección de memoria"
+                                    else -> "Motor RAM: error de inicialización"
                                 }
-                                session.ready.completeExceptionally(IOException(message))
+                                recordPlaybackDiagnostic("RAM_FAIL ${line.take(160)} | ${session.metrics}")
                                 session.metrics = message
+                                session.ready.completeExceptionally(IOException(message))
                             }
-                            line == "WAIT_METADATA" -> session.metrics = "Buscando metadatos del magnet..."
+                            line == "WAIT_METADATA" -> {
+                                session.phase = "Buscando metadatos del magnet"
+                                session.metrics = session.phase
+                                recordPlaybackDiagnostic(line)
+                            }
+                            line.startsWith("DISCOVERY ") -> {
+                                val v = line.split(' ').drop(1).mapNotNull { it.substringAfter('=').toLongOrNull() }
+                                if (v.size == 6) {
+                                    session.metrics = "Metadatos: ${v[0]} s | Pares: ${v[1]} | Pendientes: ${v[2]} | Conectando: ${v[3]}"
+                                    recordPlaybackDiagnostic(line)
+                                }
+                            }
+                            line.startsWith("DISCOVERY_CONFIG ") || line == "METADATA_BUNDLED" || line.startsWith("METADATA_READY ") -> recordPlaybackDiagnostic(line)
+                            line == "WAIT_DATA" -> {
+                                session.phase = "Metadatos listos · esperando datos P2P"
+                                session.metrics = session.phase
+                                recordPlaybackDiagnostic(line)
+                            }
                             line.startsWith("SOURCE ") -> recordPlaybackDiagnostic(line.take(200))
                         }
                     }
@@ -180,7 +221,8 @@ class RamTestPlaybackRepository @Inject constructor(
     }
 
     override fun currentDiagnostics(): String? = active?.let {
-        "Disco libre: ${freeMiB()} MiB (inicio: ${it.initial})\n${it.metrics}"
+        "Disco libre: ${freeMiB()} MiB (inicio: ${it.initial})\n" +
+            (if (it.sourceLabel.isBlank()) "" else "${it.sourceLabel}\n") + it.metrics
     }
 
     override fun recordPlaybackDiagnostic(message: String) {

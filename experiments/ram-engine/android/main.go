@@ -143,21 +143,68 @@ func isVideo(f *torrent.File) bool {
     return f.Length() > 0 && (strings.HasSuffix(name,".mp4") || strings.HasSuffix(name,".mkv") || strings.HasSuffix(name,".mov") || strings.HasSuffix(name,".m4v"))
 }
 
+// A matching bundled metadata file avoids waiting for the same info dictionary over P2P.
+func magnetSpec(link string, known *metainfo.MetaInfo) (*torrent.TorrentSpec, bool, error) {
+    spec, err := torrent.TorrentSpecFromMagnetURI(link)
+    if err != nil { return nil, false, err }
+    if known == nil || known.HashInfoBytes() != spec.InfoHash { return spec, false, nil }
+    info, err := known.UnmarshalInfo()
+    if err != nil || !validInfo(&info) { return spec, false, nil }
+    verified := torrent.TorrentSpecFromMetaInfo(known)
+    spec.InfoBytes = verified.InfoBytes
+    spec.Trackers = append(spec.Trackers, verified.Trackers...)
+    return spec, true, nil
+}
+
+func reportMetadata(tor *torrent.Torrent, start time.Time) {
+    stats := tor.Stats()
+    var m runtime.MemStats
+    runtime.ReadMemStats(&m)
+    fmt.Printf("DISCOVERY elapsed=%d active=%d pending=%d connecting=%d seeds=%d heap=%d\n",
+        int(time.Since(start).Seconds()), stats.ActivePeers, stats.PendingPeers,
+        stats.HalfOpenPeers, stats.ConnectedSeeders, m.HeapAlloc)
+    if m.HeapAlloc > 224<<20 {
+        fmt.Println("FAIL memory safety limit")
+        os.Exit(3)
+    }
+}
+
+func waitMetadata(tor *torrent.Torrent) bool {
+    start := time.Now()
+    deadline := time.NewTimer(60*time.Second)
+    defer deadline.Stop()
+    tick := time.NewTicker(5*time.Second)
+    defer tick.Stop()
+    reportMetadata(tor, start)
+    for {
+        select {
+        case <-tor.GotInfo():
+            fmt.Printf("METADATA_READY elapsed=%d\n", int(time.Since(start).Seconds()))
+            return true
+        case <-tick.C:
+            reportMetadata(tor, start)
+        case <-deadline.C:
+            reportMetadata(tor, start)
+            return false
+        }
+    }
+}
+
 func main() {
     if len(os.Args) < 3 || len(os.Args) > 5 { log.Fatal("expected metadata, work directory and mode") }
     mode := ""
     if len(os.Args) >= 4 { mode = os.Args[3] }
-    if mode != "" && mode != "remote" && mode != "stress" && mode != "magnet" && mode != "magnet-local" { log.Fatal("invalid mode") }
+    if mode != "" && mode != "remote" && mode != "stress" && mode != "magnet" && mode != "magnet-local" && mode != "magnet-local-known" { log.Fatal("invalid mode") }
     strictFile := len(os.Args) == 5
     fileIndex := -1
     if strictFile {
-        if mode != "magnet" && mode != "magnet-local" { log.Fatal("invalid file selection mode") }
+        if mode != "magnet" && mode != "magnet-local" && mode != "magnet-local-known" { log.Fatal("invalid file selection mode") }
         idx,e := strconv.Atoi(os.Args[4])
         if e != nil || idx < -1 || idx > 4095 { log.Fatal("invalid file selection") }
         fileIndex = idx
     }
     magnet := mode == "magnet"
-    magnetLocal := mode == "magnet-local"
+    magnetLocal := mode == "magnet-local" || mode == "magnet-local-known"
     remote := mode == "remote" || magnet
     stress := mode == "stress"
     // A soft Go limit plus an independent emergency exit in the metrics loop.
@@ -226,13 +273,27 @@ func main() {
     var tor *torrent.Torrent
     if magnet || magnetLocal {
         if magnetLocal { hash := meta.HashInfoBytes(); magnetLink = "magnet:?xt=urn:btih:" + hash.HexString() }
-        tor,err = client.AddMagnet(magnetLink)
+        var known *metainfo.MetaInfo
+        if mode == "magnet-local-known" {
+            known = meta
+        } else if magnet {
+            // Kotlin copies only bundled metadata for an exact, public open-catalog hash.
+            path := filepath.Join(dir, "verified.torrent")
+            if st, e := os.Stat(path); e == nil && st.Size() <= 4<<20 {
+                known, _ = metainfo.LoadFromFile(path)
+            }
+        }
+        spec, verified, e := magnetSpec(magnetLink, known)
+        if e != nil { log.Fatal("invalid magnet") }
+        trackers := 0
+        for _, tier := range spec.Trackers { trackers += len(tier) }
+        fmt.Printf("DISCOVERY_CONFIG trackers=%d dhtServers=%d\n", trackers, len(client.DhtServers()))
+        tor,_,err = client.AddTorrentSpec(spec)
         if err != nil { log.Fatal("invalid magnet") }
         if magnetLocal { tor.AddPeers([]torrent.Peer{{IP:net.IPv4(127,0,0,1),Port:seeder.LocalPort()}}) }
+        if verified { fmt.Println("METADATA_BUNDLED") }
         fmt.Println("WAIT_METADATA")
-        select {
-        case <-tor.GotInfo():
-        case <-time.After(60*time.Second):
+        if !waitMetadata(tor) {
             fmt.Println("FAIL no metadata within 60 seconds")
             log.Fatal("metadata timeout")
         }
@@ -303,6 +364,7 @@ func main() {
         }
     }()
     if remote {
+        fmt.Println("WAIT_DATA")
         // Wait for actual verified pieces before triggering the player startup timeout.
         ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
         reader := cache.NewReader(media)

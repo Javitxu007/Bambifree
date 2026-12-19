@@ -1,4 +1,4 @@
-name: Bambi by Bichu RAM RC12
+name: Bambi by Bichu RAM RC13
 on:
   push:
     branches: [experiment/ram-engine-validation]
@@ -82,9 +82,9 @@ jobs:
       - name: Compile isolated engine and verify full HTTP transfer
         run: |
           mkdir -p candidate/server/cmd/bambi-ram-lab "$RUNNER_TEMP/lab-work"
-          cp experiments/ram-engine/android/main.go candidate/server/cmd/bambi-ram-lab/
+          cp experiments/ram-engine/android/main.go experiments/ram-engine/android/metadata_test.go candidate/server/cmd/bambi-ram-lab/
           cp experiments/ram-engine/android/cache_metrics.go candidate/server/torr/storage/torrstor/bambi_metrics.go
-          (cd candidate/server && go build -ldflags=-checklinkname=0 -tags=nosqlite -o "$RUNNER_TEMP/ram-lab-host" ./cmd/bambi-ram-lab)
+          (cd candidate/server && go test -ldflags=-checklinkname=0 -tags=nosqlite ./cmd/bambi-ram-lab && go build -ldflags=-checklinkname=0 -tags=nosqlite -o "$RUNNER_TEMP/ram-lab-host" ./cmd/bambi-ram-lab)
           fixture="$RUNNER_TEMP/fixture.mp4"
           "$RUNNER_TEMP/ram-lab-host" "$fixture" "$RUNNER_TEMP/lab-work" >"$RUNNER_TEMP/lab.log" 2>&1 &
           pid=$!
@@ -118,6 +118,24 @@ jobs:
           grep -Fx WAIT_METADATA "$RUNNER_TEMP/magnet.log"
           curl --fail --max-time 90 -H 'Range: bytes=0-8388607' "$url" -o "$RUNNER_TEMP/magnet-sample"
           dd if="$RUNNER_TEMP/fixture.mp4" bs=1M count=8 status=none | cmp - "$RUNNER_TEMP/magnet-sample"
+      - name: Verify exact-hash local metadata reuse
+        run: |
+          mkdir -p "$RUNNER_TEMP/known-magnet-work"
+          "$RUNNER_TEMP/ram-lab-host" "$RUNNER_TEMP/fixture.mp4" "$RUNNER_TEMP/known-magnet-work" magnet-local-known 0 >"$RUNNER_TEMP/known-magnet.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; tail -30 "$RUNNER_TEMP/known-magnet.log"' EXIT
+          url=""
+          for i in $(seq 1 60); do
+            url="$(sed -n 's/^READY //p' "$RUNNER_TEMP/known-magnet.log" | head -1)"
+            if [ -n "$url" ]; then break; fi
+            kill -0 "$pid"
+            sleep 1
+          done
+          test -n "$url"
+          grep -Fx METADATA_BUNDLED "$RUNNER_TEMP/known-magnet.log"
+          grep -E '^DISCOVERY elapsed=' "$RUNNER_TEMP/known-magnet.log"
+          curl --fail --max-time 90 -H 'Range: bytes=0-8388607' "$url" -o "$RUNNER_TEMP/known-sample"
+          dd if="$RUNNER_TEMP/fixture.mp4" bs=1M count=8 status=none | cmp - "$RUNNER_TEMP/known-sample"
       - name: Generate original 3+ GB virtual 1080p movie
         run: |
           mkdir -p app/src/main/assets
@@ -221,7 +239,7 @@ jobs:
           if unzip -Z1 "$apk" | grep -q 'libstream_server.so'; then echo 'Legacy engine unexpectedly packaged'; exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
-          name: Bambi-by-Bichu-RAM-RC12
+          name: Bambi-by-Bichu-RAM-RC13
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -229,7 +247,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: Bambi-RC12-test-reports
+          name: Bambi-RC13-test-reports
           path: |
             feature/settings/build/test-results/testDebugUnitTest/
             core/data/build/test-results/testDebugUnitTest/
