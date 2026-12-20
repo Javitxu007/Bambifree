@@ -32,6 +32,7 @@ class RamTestPlaybackRepository @Inject constructor(
         @Volatile var url: String? = null
         @Volatile var dhtStatus = ""
         @Volatile var connectStatus = ""
+        @Volatile var transferStatus = ""
         @Volatile var phase = "Buscando conexiones P2P"
         @Volatile var metrics = "Buscando conexiones P2P..."
     }
@@ -166,6 +167,11 @@ class RamTestPlaybackRepository @Inject constructor(
                                         "Caché RAM: ${v[0] shr 20} MiB | Pico: ${v[1] shr 20} MiB | Heap: ${v[2] shr 20} MiB | Peers: ${v[3]}"
                                 }
                             }
+                            line.startsWith("TRANSFER ") -> {
+                                val rate = line.substringAfter("rate=").toLongOrNull()
+                                if (rate != null && rate >= 0) session.transferStatus = "Recepción P2P: ${rate / 1024} KiB/s"
+                            }
+                            line.startsWith("PREFILL ") -> recordPlaybackDiagnostic(line)
                             line.startsWith("FAIL ") -> {
                                 val message = when {
                                     line.contains("no metadata") -> "No se recibieron metadatos del magnet en 60 segundos"
@@ -250,7 +256,8 @@ class RamTestPlaybackRepository @Inject constructor(
         "Disco libre: ${freeMiB()} MiB (inicio: ${it.initial})\n" +
             (if (it.sourceLabel.isBlank()) "" else "${it.sourceLabel}\n") + it.metrics +
             (if (it.url == null && it.dhtStatus.isNotBlank()) "\n${it.dhtStatus}" else "") +
-            (if (it.url == null && it.connectStatus.isNotBlank()) "\n${it.connectStatus}" else "")
+            (if (it.url == null && it.connectStatus.isNotBlank()) "\n${it.connectStatus}" else "") +
+            (if (it.transferStatus.isNotBlank()) "\n${it.transferStatus}" else "")
     }
 
     override fun recordPlaybackDiagnostic(message: String) {

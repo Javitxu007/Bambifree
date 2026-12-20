@@ -4,6 +4,7 @@ package main
 import (
     "context"
     "encoding/binary"
+    "errors"
     "expvar"
     "fmt"
     "io"
@@ -340,6 +341,30 @@ func waitMetadata(tor *torrent.Torrent) bool {
     }
 }
 
+// The required minimum uses the existing overall timeout. Additional prefill
+// is opportunistic and never extends that deadline or the RAM cache budget.
+type prefillReader interface {
+    io.Reader
+    SetContext(context.Context)
+}
+
+func boundedPrefill(ctx context.Context, reader prefillReader, length int64, extraWait time.Duration) (int64, error) {
+    minimum := min(length, int64(2<<20))
+    target := min(length, int64(6<<20))
+    reader.SetContext(ctx)
+    n, err := io.CopyN(io.Discard, reader, minimum)
+    if err != nil || n == target || extraWait <= 0 { return n, err }
+    extra, cancel := context.WithTimeout(ctx, extraWait)
+    defer cancel()
+    reader.SetContext(extra)
+    added, err := io.CopyN(io.Discard, reader, target-n)
+    if errors.Is(err, context.DeadlineExceeded) {
+        // A slow source still gets its original startup opportunity.
+        err = nil
+    }
+    return n+added, err
+}
+
 func main() {
     if len(os.Args) < 3 || len(os.Args) > 5 { log.Fatal("expected metadata, work directory and mode") }
     mode := ""
@@ -500,6 +525,8 @@ func main() {
     })
     go func() {
         var peak int64
+        var lastUseful int64
+        lastSample := time.Now()
         tick := time.NewTicker(time.Second)
         defer tick.Stop()
         for range tick.C {
@@ -507,27 +534,33 @@ func main() {
             if used > peak { peak = used }
             var m runtime.MemStats
             runtime.ReadMemStats(&m)
-            fmt.Printf("METRICS cache=%d peak=%d heap=%d peers=%d\n", used,peak,m.HeapAlloc,tor.Stats().ActivePeers)
+            stats := tor.Stats()
+            fmt.Printf("METRICS cache=%d peak=%d heap=%d peers=%d\n", used,peak,m.HeapAlloc,stats.ActivePeers)
+            if elapsed := time.Since(lastSample); elapsed >= 5*time.Second {
+                useful := stats.BytesReadUsefulData.Int64()
+                rate := int64(float64(max(int64(0), useful-lastUseful))/elapsed.Seconds())
+                fmt.Printf("TRANSFER rate=%d\n",rate)
+                lastUseful, lastSample = useful, time.Now()
+            }
             if used > 112<<20 || m.HeapAlloc > 224<<20 {
                 fmt.Println("FAIL memory safety limit")
                 os.Exit(3)
             }
         }
     }()
-    if remote {
+    if remote || magnetLocal {
         fmt.Println("WAIT_DATA")
-        // Wait for actual verified pieces before triggering the player startup timeout.
+        // Verified pieces only. A slower connection retains the previous 2 MiB
+        // minimum; a faster one can prepare up to 6 MiB within eight extra seconds.
         ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
         reader := cache.NewReader(media)
         if reader == nil { log.Fatal("reader unavailable") }
-        reader.SetContext(ctx)
         reader.SetReadahead(4 << 20)
-        ahead := int64(2<<20)
-        if media.Length() < ahead { ahead = media.Length() }
-        _, err = io.CopyN(io.Discard, reader, ahead)
+        buffered, err := boundedPrefill(ctx, reader, media.Length(), 8*time.Second)
         cache.CloseReader(reader)
         cancel()
         if err != nil { fmt.Println("FAIL no remote data within 100 seconds"); log.Fatal(err) }
+        fmt.Printf("PREFILL bytes=%d\n",buffered)
     }
     reportConnections()
     fmt.Printf("READY http://%s/fixture.mp4\n",listener.Addr())

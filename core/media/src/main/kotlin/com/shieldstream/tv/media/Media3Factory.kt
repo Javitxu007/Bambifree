@@ -75,15 +75,16 @@ class Media3Factory @Inject constructor(
             )
         }
 
+        val bufferPolicy = if (ramTest) policy.forRamStreaming() else policy
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs */ policy.minBufferSeconds * 1000,
-                /* maxBufferMs */ policy.maxBufferSeconds * 1000,
-                /* bufferForPlaybackMs */ policy.bufferForPlaybackMs,
-                /* bufferForPlaybackAfterRebufferMs */ policy.bufferForPlaybackAfterRebufferMs,
+                /* minBufferMs */ bufferPolicy.minBufferSeconds * 1000,
+                /* maxBufferMs */ bufferPolicy.maxBufferSeconds * 1000,
+                /* bufferForPlaybackMs */ bufferPolicy.bufferForPlaybackMs,
+                /* bufferForPlaybackAfterRebufferMs */ bufferPolicy.bufferForPlaybackAfterRebufferMs,
             )
-            .setBackBuffer(/* durationMs */ policy.backBufferMs, /* retainAfterEnd */ false)
-            .setTargetBufferBytes(policy.targetBufferBytes)
+            .setBackBuffer(/* durationMs */ bufferPolicy.backBufferMs, /* retainAfterEnd */ false)
+            .setTargetBufferBytes(bufferPolicy.targetBufferBytes)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 

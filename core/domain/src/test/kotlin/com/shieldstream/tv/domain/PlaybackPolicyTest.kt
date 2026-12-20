@@ -63,6 +63,20 @@ class PlaybackPolicyTest {
         assertEquals(0, policy.backBufferMs)
     }
 
+    @Test
+    fun `RAM streaming increases time reserves without enlarging memory budgets`() {
+        val base = PlaybackPolicy.automatic(256L * MIB)
+        val ram = base.forRamStreaming()
+        assertEquals(5_000, ram.bufferForPlaybackMs)
+        assertEquals(9_000, ram.bufferForPlaybackAfterRebufferMs)
+        assertEquals(base, ram.copy(
+            bufferForPlaybackMs = base.bufferForPlaybackMs,
+            bufferForPlaybackAfterRebufferMs = base.bufferForPlaybackAfterRebufferMs,
+        ))
+        val full = PlaybackPolicy.automatic(768L * MIB)
+        assertEquals(full, full.forRamStreaming())
+    }
+
     private companion object {
         const val MIB = 1024 * 1024
     }

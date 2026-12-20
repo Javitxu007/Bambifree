@@ -40,6 +40,13 @@ data class PlaybackPolicy(
     val seekThumbnails: Boolean,
     val memoryProfile: MemoryProfile,
 ) {
+    // Increase time reserves without changing the existing player byte budget.
+    // Time thresholds remain bounded by minBufferSeconds; byte threshold still applies.
+    fun forRamStreaming(): PlaybackPolicy = copy(
+        bufferForPlaybackMs = maxOf(bufferForPlaybackMs, 5_000).coerceAtMost(minBufferSeconds * 1000),
+        bufferForPlaybackAfterRebufferMs = maxOf(bufferForPlaybackAfterRebufferMs, 9_000).coerceAtMost(minBufferSeconds * 1000),
+    )
+
     companion object {
         private const val MIB = 1024 * 1024
         private const val CONSTRAINED_HEAP_LIMIT_BYTES = 512L * MIB
