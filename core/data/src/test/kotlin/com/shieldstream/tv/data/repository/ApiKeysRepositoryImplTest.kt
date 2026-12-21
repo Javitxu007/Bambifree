@@ -71,6 +71,22 @@ class ApiKeysRepositoryImplTest {
     }
 
     @Test
+    fun `TMDB-only series addon can be installed from its declared manifest`() = runTest {
+        coEvery { torrentio.raw("https://library.example/manifest.json") } returns
+            """{"types":["series"],"idPrefixes":["tmdb:"],"resources":[{"name":"stream"}]}""".toResponseBody()
+        val result = repository.check(ApiService.AIOSTREAMS, "https://library.example/manifest.json")
+        assertTrue(result is KeyCheck.Valid)
+        coVerify(exactly=0) { torrentio.streamsAt(any()) }
+    }
+
+    @Test
+    fun `unrelated identifier namespace is not accepted`() = runTest {
+        coEvery { torrentio.raw("https://other.example/manifest.json") } returns
+            """{"types":["movie","series"],"idPrefixes":["custom:"],"resources":["stream"]}""".toResponseBody()
+        assertTrue(repository.check(ApiService.AIOSTREAMS, "https://other.example/manifest.json") is KeyCheck.Invalid)
+    }
+
+    @Test
     fun `catalog without streams is not a playback addon`() = runTest {
         coEvery { torrentio.raw("https://catalog.example/manifest.json") } returns
             """{"types":["movie"],"resources":["catalog"]}""".toResponseBody()

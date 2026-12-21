@@ -22,8 +22,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import retrofit2.HttpException
 import kotlinx.serialization.json.decodeFromJsonElement
 import com.shieldstream.tv.network.dto.TorrentioStreamDto
@@ -60,61 +58,50 @@ internal class AddonStreams(
         }.awaitAll().flatten()
     }
 
+    private data class CachedManifest(val loadedAt: Long, val capabilities: AddonStreamCapabilities)
+    private val manifests = java.util.concurrent.ConcurrentHashMap<String, CachedManifest>()
+
+    private suspend fun capabilities(base: String): AddonStreamCapabilities? {
+        val now = System.currentTimeMillis()
+        manifests[base]?.takeIf { now - it.loadedAt in 0..300_000L }?.let { return it.capabilities }
+        return try {
+            // Do not delay the normal IMDb lookup indefinitely when the manifest is offline.
+            kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                val parsed = AddonStreamCapabilities.from(readAddonManifest(torrentio, base))
+                if (manifests.size >= 64) manifests.clear()
+                manifests[base] = CachedManifest(System.currentTimeMillis(), parsed)
+                parsed
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /**
-     * Preserve the existing IMDb request. Only try the TMDB namespace when the
-     * installed manifest explicitly declares it for this stream type.
+     * Prefer IMDb when supported; for a TMDB-only addon, use its advertised namespace directly.
+     * Exact season and episode suffixes are supplied by StreamSearch and are never guessed.
+     * When a manifest is temporarily unavailable, keep the established IMDb path.
      */
     suspend fun configuredStreams(
         base: String, item: CatalogItem, type: String, imdbStreamId: String?,
         tmdbStreamId: String?, label: String,
     ): List<StreamSource> {
-        if (imdbStreamId != null) {
+        val manifest = if (tmdbStreamId != null) capabilities(base) else null
+        val ids = if (manifest == null) listOfNotNull(imdbStreamId)
+            else listOfNotNull(imdbStreamId, tmdbStreamId).filter { manifest.accepts(type, it) }
+        if (ids.isEmpty()) throw NoCompatibleCatalogId()
+        for ((index, id) in ids.withIndex()) {
             val result = try {
-                streams(base, item, type, imdbStreamId, label = label, authorized = true)
+                streams(base, item, type, id, label = label, authorized = true)
             } catch (e: HttpException) {
-                if (e.code() !in setOf(400, 404) || tmdbStreamId == null) throw e
+                if (e.code() !in setOf(400, 404) || index == ids.lastIndex) throw e
                 emptyList()
             }
-            if (result.isNotEmpty() || tmdbStreamId == null) return result
+            if (result.isNotEmpty() || index == ids.lastIndex) return result
         }
-        if (tmdbStreamId == null) throw NoCompatibleCatalogId()
-        val manifest = try {
-            val body = torrentio.raw("$base/manifest.json").use { response ->
-                val source = response.source()
-                require(!source.request(256L * 1024 + 1)) { "Manifest demasiado grande." }
-                source.readUtf8()
-            }
-            streamJson.parseToJsonElement(body) as? JsonObject
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (imdbStreamId == null) throw e
-            null
-        }
-        if (manifest == null || !declaresTmdbStream(manifest, type, tmdbStreamId)) {
-            if (imdbStreamId != null) return emptyList()
-            throw NoCompatibleCatalogId()
-        }
-        return streams(base, item, type, tmdbStreamId, label = label, authorized = true)
-    }
-
-    private fun declaresTmdbStream(manifest: JsonObject, type: String, id: String): Boolean {
-        fun strings(value: kotlinx.serialization.json.JsonElement?): List<String> =
-            (value as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull }
-        fun matches(types: List<String>, prefixes: List<String>): Boolean =
-            type in types && prefixes.any { it.startsWith("tmdb:") && id.startsWith(it) }
-        return (manifest["resources"] as? JsonArray).orEmpty().any { resource ->
-            when (resource) {
-                is JsonPrimitive -> resource.contentOrNull == "stream" &&
-                    matches(strings(manifest["types"]), strings(manifest["idPrefixes"]))
-                is JsonObject -> (resource["name"] as? JsonPrimitive)?.contentOrNull == "stream" &&
-                    matches(
-                        if (resource.containsKey("types")) strings(resource["types"]) else strings(manifest["types"]),
-                        if (resource.containsKey("idPrefixes")) strings(resource["idPrefixes"]) else strings(manifest["idPrefixes"]),
-                    )
-                else -> false
-            }
-        }
+        return emptyList()
     }
 
     suspend fun comet(item: CatalogItem, type: String, streamId: String): List<StreamSource> {

@@ -3,6 +3,8 @@ package com.shieldstream.tv.data.repository
 import com.shieldstream.tv.strings.R as StringsR
 import com.shieldstream.tv.strings.Texts
 import com.shieldstream.tv.data.security.TokenStore
+import com.shieldstream.tv.data.repository.streams.AddonStreamCapabilities
+import com.shieldstream.tv.data.repository.streams.readAddonManifest
 import com.shieldstream.tv.data.subtitles.SubtitleHttp
 import com.shieldstream.tv.domain.ApiKeysRepository
 import com.shieldstream.tv.domain.ApiService
@@ -146,9 +148,8 @@ class ApiKeysRepositoryImpl @Inject constructor(
         if (bases.isEmpty()) return KeyCheck.Invalid(texts.get(StringsR.string.data_paste_the_manifest_url_ends_in_manifest))
         val compatible = bases.mapNotNull { base ->
             try {
-                val body = torrentioApi.raw("$base/manifest.json").use { it.string() }
-                val root = Json.parseToJsonElement(body) as? JsonObject ?: return@mapNotNull null
-                val types = addonStreamTypes(root)
+                val root = readAddonManifest(torrentioApi, base)
+                val types = AddonStreamCapabilities.from(root).catalogTypes()
                 if (types.isEmpty()) null else {
                     addonMetadata[base] = StremioAddonMetadata(
                         name = (root["name"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() },
@@ -162,29 +163,10 @@ class ApiKeysRepositoryImpl @Inject constructor(
                 null
             }
         }
-        if (compatible.isEmpty()) return KeyCheck.Invalid("El manifiesto no responde o no anuncia fuentes compatibles de películas/series (IMDb).")
+        if (compatible.isEmpty()) return KeyCheck.Invalid("El manifiesto no responde o no anuncia fuentes compatibles de películas/series (IMDb o TMDB).")
         val types = compatible.flatMap { it.second }.distinct()
         val detail = types.joinToString(" / ") { if (it == "movie") "películas" else "series" }
         return KeyCheck.Valid("Manifest compatible: $detail. Las fuentes se consultan al seleccionar cada título.")
-    }
-
-    /** Stremio allows a string resource or an object with its own supported types and ID prefixes. */
-    private fun addonStreamTypes(manifest: JsonObject): Set<String> {
-        fun strings(value: kotlinx.serialization.json.JsonElement?): List<String>? =
-            (value as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-        val manifestTypes = strings(manifest["types"]).orEmpty()
-        val manifestPrefixes = strings(manifest["idPrefixes"])
-        val resources = manifest["resources"] as? JsonArray ?: return emptySet()
-        return resources.flatMap { resource ->
-            val obj = resource as? JsonObject
-            val name = if (obj == null) (resource as? JsonPrimitive)?.contentOrNull
-                else (obj["name"] as? JsonPrimitive)?.contentOrNull
-            if (name != "stream") return@flatMap emptyList()
-            val prefixes = strings(obj?.get("idPrefixes")) ?: manifestPrefixes
-            if (!prefixes.isNullOrEmpty() && prefixes.none { "tt".startsWith(it) || it.startsWith("tt") }) return@flatMap emptyList()
-            val types = strings(obj?.get("types")) ?: manifestTypes
-            types.filter { it == "movie" || it == "series" }
-        }.toSet()
     }
 
     private fun checkSubDl(key: String): KeyCheck {

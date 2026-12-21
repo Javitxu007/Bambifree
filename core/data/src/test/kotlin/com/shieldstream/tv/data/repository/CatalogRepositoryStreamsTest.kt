@@ -233,7 +233,7 @@ class CatalogRepositoryStreamsTest {
     }
 
     @Test
-    fun `TMDB series fallback keeps exact episode when IMDb returns no sources`() = runTest {
+    fun `TMDB-only series uses advertised namespace without attempting IMDb`() = runTest {
         every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns "https://example.org/manifest.json"
         // The protocol requires an explicit streams array. Default Kotlin serialization
         // omits the empty list, yielding {} rather than the intended valid response.
@@ -248,6 +248,7 @@ class CatalogRepositoryStreamsTest {
         assertEquals(4,result.sources.single().fileIdx)
         assertTrue(AuthorizedTorrentSources.isRamSource(result.sources.single()))
         coVerify(exactly=1) { torrentio.raw("https://example.org/stream/series/tmdb:123:2:4.json") }
+        coVerify(exactly=0) { torrentio.raw("https://example.org/stream/series/tt1234567:2:4.json") }
     }
 
     @Test
@@ -321,6 +322,20 @@ class CatalogRepositoryStreamsTest {
             listOf(TorrentioStreamDto(title="Own episode",url="https://example.org/own.mp4")))
         val result = repository.getStreams(item.copy(id="123",type=MediaType.TV), Episode(1,2,"Episode","",null,null)).toList().last()
         assertEquals("https://example.org/own.mp4",result.sources.single().directUrl)
+    }
+
+    @Test
+    fun `addon advertising both namespaces falls back to TMDB when IMDb returns no streams`() = runTest {
+        every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns "https://example.org/manifest.json"
+        coEvery { torrentio.raw("https://example.org/manifest.json") } returns
+            """{"types":["series"],"idPrefixes":["tt","tmdb:"],"resources":["stream"]}""".toResponseBody()
+        coEvery { torrentio.raw("https://example.org/stream/series/tt1234567:1:3.json") } returns """{"streams":[]}""".toResponseBody()
+        coEvery { torrentio.raw("https://example.org/stream/series/tmdb:123:1:3.json") } returns
+            streamBody(listOf(TorrentioStreamDto(title="Own episode",url="https://example.org/own-episode.mp4")))
+        val result = repository.getStreams(item.copy(id="123",type=MediaType.TV), Episode(1,3,"Episode","",null,null)).toList().last()
+        assertEquals("https://example.org/own-episode.mp4",result.sources.single().directUrl)
+        coVerify(exactly=1) { torrentio.raw("https://example.org/stream/series/tt1234567:1:3.json") }
+        coVerify(exactly=1) { torrentio.raw("https://example.org/stream/series/tmdb:123:1:3.json") }
     }
 
     private fun streamBody(streams: List<TorrentioStreamDto>) =
