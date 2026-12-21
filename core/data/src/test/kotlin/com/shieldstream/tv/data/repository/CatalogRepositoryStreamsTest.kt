@@ -222,14 +222,19 @@ class CatalogRepositoryStreamsTest {
     @Test
     fun `TMDB series fallback keeps exact episode when IMDb returns no sources`() = runTest {
         every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns "https://example.org/manifest.json"
-        coEvery { torrentio.raw("https://example.org/stream/series/tt1234567:2:4.json") } returns streamBody(emptyList())
+        // The protocol requires an explicit streams array. Default Kotlin serialization
+        // omits the empty list, yielding {} rather than the intended valid response.
+        coEvery { torrentio.raw("https://example.org/stream/series/tt1234567:2:4.json") } returns
+            """{"streams":[]}""".toResponseBody()
         coEvery { torrentio.raw("https://example.org/manifest.json") } returns
             """{"resources":[{"name":"stream","types":["series"],"idPrefixes":["tmdb:"]}]}""".toResponseBody()
         coEvery { torrentio.raw("https://example.org/stream/series/tmdb:123:2:4.json") } returns
             streamBody(listOf(TorrentioStreamDto(title="Own episode",infoHash="b".repeat(40),fileIdx=4)))
         val result = repository.getStreams(item.copy(id="123",type=MediaType.TV), Episode(2,4,"Episode","",null,null)).toList().last()
+        assertEquals("Unexpected addon status: ${result.unavailable}", 1, result.sources.size)
         assertEquals(4,result.sources.single().fileIdx)
         assertTrue(AuthorizedTorrentSources.isRamSource(result.sources.single()))
+        coVerify(exactly=1) { torrentio.raw("https://example.org/stream/series/tmdb:123:2:4.json") }
     }
 
     @Test
