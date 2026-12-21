@@ -35,6 +35,15 @@ class AuthorizedLibraryTest {
         assertEquals(1,store.apply(LibraryChange(removeId=a.id)).size)
     }
 
+    @Test fun invalidCatalogReferencesAndFileIndexesAreRejected() {
+        val store = AuthorizedLibrary(context)
+        val change = LibraryChange("Own movie","HD","https://example.org/a.mp4",authorized=true)
+        assertTrue(runCatching { store.apply(change.copy(catalogRef="not-an-id")) }.isFailure)
+        assertTrue(runCatching { store.apply(change.copy(catalogRef="tt1234567",fileIdx=1)) }.isFailure)
+        assertTrue(runCatching { store.apply(change.copy(catalogRef="tt1234567",authorized=false)) }.isFailure)
+        assertTrue(store.entries().isEmpty())
+    }
+
     @Test fun consentAndPairingRequired() {
         val server = PhoneConfigServer(context, mockk<PhoneConfigController>(), Json { ignoreUnknownKeys = true }, mockk<Texts>(relaxed = true), mockk<TorrentPlaybackRepository>(relaxed = true))
         val connection = server.start("127.0.0.1")

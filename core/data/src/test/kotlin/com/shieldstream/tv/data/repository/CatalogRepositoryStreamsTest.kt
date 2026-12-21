@@ -1,6 +1,11 @@
 package com.shieldstream.tv.data.repository
 
 import com.shieldstream.tv.data.security.TokenStore
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.shieldstream.tv.data.library.AuthorizedLibrary
+import com.shieldstream.tv.data.library.LibraryChange
+import org.junit.Before
 import com.shieldstream.tv.domain.ApiService
 import com.shieldstream.tv.domain.DebridService
 import com.shieldstream.tv.domain.ProfileRepository
@@ -52,6 +57,13 @@ class CatalogRepositoryStreamsTest {
     private val texts = mockk<Texts> {
         every { get(any(), *anyVararg()) } answers { "text-${firstArg<Int>()}" }
     }
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val library = AuthorizedLibrary(context)
+
+    @Before fun clearLibrary() {
+        context.getSharedPreferences("bichu_authorized_library", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
     private val repository = CatalogRepositoryImpl(
         tmdb = mockk<TmdbApi>(),
         torrentio = torrentio,
@@ -60,6 +72,7 @@ class CatalogRepositoryStreamsTest {
         settings = settings,
         profiles = profiles,
         texts = texts,
+        authorizedLibrary = library,
     )
 
     @Test
@@ -255,6 +268,37 @@ class CatalogRepositoryStreamsTest {
         assertTrue(result.sources.all { it.authorizedAddon && it.directUrl?.contains("archive.org/download/Sita_Sings_the_Blues/") == true })
         coVerify(exactly=0) { torrentio.streamsAt(any()) }
         coVerify(exactly=0) { torrentio.postJson(any(),any()) }
+    }
+
+    @Test
+    fun `linked library movie appears on catalog without addons`() = runTest {
+        library.apply(LibraryChange("Own film", "1080p Castellano", "https://example.org/own.mp4",
+            authorized = true, catalogRef = "tt1234567"))
+        val source = repository.getStreams(item).toList().last().sources.single()
+        assertEquals("Mi biblioteca", source.provider)
+        assertEquals("https://example.org/own.mp4", source.directUrl)
+        assertTrue(source.advertisesSpanishAudio)
+        assertTrue(repository.getStreams(item.copy(imdbId="tt9999999")).toList().last().sources.isEmpty())
+        coVerify(exactly=0) { torrentio.raw(any()) }
+    }
+
+    @Test
+    fun `linked library episode selects exact file and never leaks into other episodes`() = runTest {
+        val magnet = "magnet:?xt=urn:btih:" + "a".repeat(40)
+        library.apply(LibraryChange("Own series", "Castellano", magnet,
+            authorized=true, catalogRef="tmdb:123:2:4", fileIdx=3))
+        library.apply(LibraryChange("Own series", "Other episode", magnet,
+            authorized=true, catalogRef="tmdb:123:2:5", fileIdx=4))
+        library.apply(LibraryChange("Unlinked video", "HTTP", "https://example.org/unlinked.mp4", authorized=true))
+        val show = item.copy(id="123", type=MediaType.TV)
+        val ep = Episode(2,4,"Episode","",null,null)
+        val source = repository.getStreams(show,ep).toList().last().sources.single()
+        assertEquals(3, source.fileIdx)
+        assertEquals("a".repeat(40), source.infoHash)
+        assertTrue(AuthorizedTorrentSources.isRamSource(source))
+        assertEquals(4, repository.getStreams(show,ep.copy(number=5)).toList().last().sources.single().fileIdx)
+        assertTrue(repository.getStreams(show,ep.copy(number=6)).toList().last().sources.isEmpty())
+        assertTrue(repository.getStreams(item.copy(id="123")).toList().last().sources.isEmpty())
     }
 
     private fun streamBody(streams: List<TorrentioStreamDto>) =

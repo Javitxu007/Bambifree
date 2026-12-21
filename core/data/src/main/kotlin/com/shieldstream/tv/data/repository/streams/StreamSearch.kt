@@ -1,6 +1,7 @@
 package com.shieldstream.tv.data.repository.streams
 
 import android.util.Log
+import com.shieldstream.tv.data.library.AuthorizedLibrary
 import com.shieldstream.tv.data.security.TokenStore
 import com.shieldstream.tv.domain.ApiService
 import com.shieldstream.tv.domain.OpenCatalogProviders
@@ -38,6 +39,7 @@ internal class StreamSearch(
     private val store: TokenStore,
     private val settings: SettingsRepository,
     private val texts: Texts,
+    private val authorizedLibrary: AuthorizedLibrary? = null,
     private val key: () -> String,
 ) {
     private val titles = ReleaseTitles(tmdb, key)
@@ -53,6 +55,7 @@ internal class StreamSearch(
         val valid = configured.filter { it.isValid && it.id !in disabled }
         val imdbId = item.imdbId?.takeIf { validImdbId(it) } ?: resolveImdb(item)?.takeIf { validImdbId(it) }
         val openSources = if (item.type == MediaType.MOVIE && settings.openMoviesEnabled.first()) OpenMovieSources.forImdb(imdbId) else emptyList()
+        val baseSources = authorizedLibrary?.catalogSources(item, episode, imdbId).orEmpty() + openSources
         val openProviders = if (item.type == MediaType.MOVIE && OpenCatalogProviderSearch.supports(imdbId)) settings.sourceProviders.first().intersect(OpenCatalogProviders.supported) else emptySet()
         if (valid.isEmpty() && openProviders.isEmpty()) {
             val note = when {
@@ -60,7 +63,7 @@ internal class StreamSearch(
                 configured.none { it.isValid } -> "Los manifests guardados no son válidos. Revísalos en Ajustes."
                 else -> "Los addons instalados están desactivados."
             }
-            send(StreamResults(openSources, if (openSources.isEmpty()) mapOf("Addons" to note) else emptyMap(), emptySet()))
+            send(StreamResults(baseSources, if (baseSources.isEmpty()) mapOf("Addons" to note) else emptyMap(), emptySet()))
             return@channelFlow
         }
         val type = if (item.type == MediaType.TV) "series" else "movie"
@@ -71,7 +74,7 @@ internal class StreamSearch(
         val streamId = imdbId?.let { it + suffix }
         val tmdbStreamId = item.id.toIntOrNull()?.takeIf { it > 0 }?.let { "tmdb:$it$suffix" }
         if (streamId == null && tmdbStreamId == null) {
-            send(StreamResults(openSources, mapOf("Addons" to "Este título no tiene identificador compatible."), emptySet()))
+            send(StreamResults(baseSources, mapOf("Addons" to "Este título no tiene identificador compatible."), emptySet()))
             return@channelFlow
         }
         val sections = valid.mapIndexed { index, addon ->
@@ -114,7 +117,7 @@ internal class StreamSearch(
                     else -> null
                 }
             }.toMap()
-            return StreamResults(openSources + mergeOpenSwarmHints(sources), unavailable, pending)
+            return StreamResults(baseSources + mergeOpenSwarmHints(sources), unavailable, pending)
         }
         send(snapshot())
         coroutineScope {

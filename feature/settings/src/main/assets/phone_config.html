@@ -20,6 +20,9 @@
     <label for="library-title">Título del vídeo</label><input id="library-title" maxlength="160" required placeholder="Nombre de la película o vídeo">
     <label for="library-label">Nombre de la fuente</label><input id="library-label" maxlength="100" required placeholder="1080p · Castellano">
     <label for="library-link">Enlace magnet o HTTP/HTTPS</label><textarea id="library-link" rows="3" maxlength="16384" required autocomplete="off"></textarea>
+    <label for="library-ref">Vincular al catálogo (opcional)</label><input id="library-ref" maxlength="60" placeholder="tt1234567 o tt1234567:1:2" autocomplete="off">
+    <p class="muted">IMDb o TMDB: tmdb:123 para película, tmdb:123:1:2 para temporada 1, episodio 2.</p>
+    <label for="library-file-index">Índice de archivo magnet (opcional)</label><input id="library-file-index" type="number" min="0" max="4095" step="1" placeholder="0 = primer archivo">
     <label><input id="library-authorized" type="checkbox" required> Tengo permiso para reproducir este contenido.</label>
     <button class="primary" type="submit" id="library-add">Guardar fuente en el televisor</button>
   </form>
@@ -360,7 +363,7 @@ function renderLibrary(items){
   if(!items.length){list.append(element('p','muted','Todavía no hay fuentes guardadas.'));return}
   for(const item of items){
     const row=element('div','card');
-    row.append(element('strong','',item.title),element('p','muted',item.label+' · '+item.kind));
+    row.append(element('strong','',item.title),element('p','muted',item.label+' · '+item.kind+(item.catalogRef?' · '+item.catalogRef:'')+(item.fileIdx!=null?' · archivo '+item.fileIdx:'')));
     const remove=element('button','secondary','Eliminar');remove.type='button';
     remove.onclick=async()=>{if(!confirm('¿Eliminar esta fuente?'))return;remove.disabled=true;
       try{renderLibrary(await libraryApi({removeId:item.id}));setText('library-status','Fuente eliminada.')}
@@ -375,9 +378,9 @@ async function loadLibrary(){
 $('library-form').addEventListener('submit',async e=>{
   e.preventDefault();const button=$('library-add');button.disabled=true;
   try{
-    renderLibrary(await libraryApi({title:$('library-title').value,label:$('library-label').value,link:$('library-link').value,authorized:$('library-authorized').checked}));
-    $('library-link').value='';$('library-label').value='';$('library-authorized').checked=false;
-    setText('library-status','Guardado. Vuelve al televisor y entra en Mi biblioteca.');
+    renderLibrary(await libraryApi({title:$('library-title').value,label:$('library-label').value,link:$('library-link').value,catalogRef:$('library-ref').value.trim()||null,fileIdx:$('library-file-index').value===''?null:Number($('library-file-index').value),authorized:$('library-authorized').checked}));
+    $('library-link').value='';$('library-label').value='';$('library-file-index').value='';$('library-authorized').checked=false;
+    setText('library-status',$('library-ref').value.trim()?'Guardado. Vuelve a la ficha del título y abre Fuentes.':'Guardado. Vuelve al televisor y entra en Mi biblioteca.');
   }catch(e){setText('library-status',e.message)}finally{button.disabled=false}
 });
 if(!token){status(t.pairing,'error');$('library-card').classList.add('hidden')}else{load();loadLibrary()}

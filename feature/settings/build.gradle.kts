@@ -36,6 +36,7 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:strings"))
     implementation(project(":core:domain"))
+    implementation(project(":core:data"))
     implementation(project(":core:media"))
     implementation(project(":core:ui"))
     implementation(libs.zxing.core)

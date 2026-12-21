@@ -30,6 +30,7 @@ import com.shieldstream.tv.model.ShowAiring
 import com.shieldstream.tv.network.api.TmdbApi
 import com.shieldstream.tv.network.api.TorrentioApi
 import com.shieldstream.tv.data.security.TokenStore
+import com.shieldstream.tv.data.library.AuthorizedLibrary
 import com.shieldstream.tv.data.repository.streams.StreamSearch
 import com.shieldstream.tv.data.repository.streams.englishTitle
 import com.shieldstream.tv.network.dto.TmdbCastDto
@@ -61,6 +62,7 @@ class CatalogRepositoryImpl @Inject constructor(
     private val texts: Texts,
     /** Copia en disco del último Inicio (null en tests). */
     private val diskCache: HomeDiskCache? = null,
+    private val authorizedLibrary: AuthorizedLibrary? = null,
 ) : CatalogRepository {
 
     private val kids: Boolean get() = profiles.active.value.kids
@@ -166,7 +168,7 @@ class CatalogRepositoryImpl @Inject constructor(
 
     private val key: String get() = store.tmdbKey.orEmpty()
 
-    private val streamSearch = StreamSearch(tmdb, torrentio, store, settings, texts) { key }
+    private val streamSearch = StreamSearch(tmdb, torrentio, store, settings, texts, authorizedLibrary) { key }
 
     private class RowSpec(
         val id: String,
