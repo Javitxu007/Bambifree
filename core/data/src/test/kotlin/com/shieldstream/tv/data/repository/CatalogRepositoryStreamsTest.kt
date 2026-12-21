@@ -41,6 +41,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class CatalogRepositoryStreamsTest {
     private val torrentio = mockk<TorrentioApi>()
+    private val tmdb = mockk<TmdbApi>()
     private val settings = mockk<SettingsRepository> {
         every { sourceProviders } returns MutableStateFlow(setOf(SourceProvider.KNABEN))
         every { debridService } returns MutableStateFlow(DebridService.ALLDEBRID)
@@ -65,7 +66,7 @@ class CatalogRepositoryStreamsTest {
     }
 
     private val repository = CatalogRepositoryImpl(
-        tmdb = mockk<TmdbApi>(),
+        tmdb = tmdb,
         torrentio = torrentio,
         extras = mockk<HomeExtrasSource>(),
         store = store,
@@ -384,6 +385,24 @@ class CatalogRepositoryStreamsTest {
         assertTrue(second.sources.none { it.provider == "Torrentio" })
         coVerify(exactly=1) { torrentio.streamsAt(endpoint) }
         coVerify(exactly=0) { torrentio.streamsAt("https://torrentio.strem.fun/stream/series/tt1748166:1:2.json") }
+    }
+
+    @Test
+    fun `slow IMDb metadata does not prevent an authorized TMDB stream from being returned`() = runTest {
+        every { store.tmdbKey } returns "test"
+        coEvery { tmdb.movieExternalIds(123, "test") } coAnswers {
+            kotlinx.coroutines.awaitCancellation()
+        }
+        every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns "https://example.org/manifest.json"
+        coEvery { torrentio.raw("https://example.org/manifest.json") } returns
+            """{"resources":["stream"],"types":["movie"],"idPrefixes":["tmdb:"]}""".toResponseBody()
+        coEvery { torrentio.raw("https://example.org/stream/movie/tmdb:123.json") } returns
+            streamBody(listOf(TorrentioStreamDto(title="Own film",url="https://example.org/own.mp4")))
+        val result = repository.getStreams(item.copy(id="123",imdbId=null)).toList().last()
+        assertEquals("https://example.org/own.mp4",result.sources.single().directUrl)
+        coVerify(exactly=1) { tmdb.movieExternalIds(123, "test") }
+        coVerify(exactly=1) { torrentio.raw("https://example.org/stream/movie/tmdb:123.json") }
+        coVerify(exactly=0) { torrentio.streamsAt(any()) }
     }
 
     private fun streamBody(streams: List<TorrentioStreamDto>) =

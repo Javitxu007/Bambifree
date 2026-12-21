@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Búsqueda de fuentes de un título: lanza a la vez todos los buscadores activos y va emitiendo lo que llega, con
@@ -53,7 +54,8 @@ internal class StreamSearch(
         val configured = StremioAddons.parse(store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)).orEmpty())
         val disabled = settings.disabledAddonIds.first()
         val valid = configured.filter { it.isValid && it.id !in disabled }
-        val imdbId = item.imdbId?.takeIf { validImdbId(it) } ?: resolveImdb(item)?.takeIf { validImdbId(it) }
+        val imdbId = item.imdbId?.takeIf { validImdbId(it) }
+            ?: withTimeoutOrNull(IMDB_LOOKUP_TIMEOUT_MS) { resolveImdb(item) }?.takeIf { validImdbId(it) }
         val openSources = if (settings.openMoviesEnabled.first()) {
             if (item.type == MediaType.MOVIE) OpenMovieSources.forImdb(imdbId)
             else OpenEpisodeSources.forEpisode(imdbId, episode)
@@ -169,6 +171,9 @@ internal class StreamSearch(
 
     private companion object {
         const val PROVIDER_TIMEOUT_MS = 25_000L
+        // A slow metadata service must not prevent configured namespace-aware addons
+        // or linked local sources from working with their existing TMDB ID.
+        const val IMDB_LOOKUP_TIMEOUT_MS = 5_000L
         fun validImdbId(id: String): Boolean = id.matches(Regex("tt[0-9]{5,12}"))
     }
 }

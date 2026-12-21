@@ -7,6 +7,10 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shieldstream.tv.domain.CatalogRepository
+import com.shieldstream.tv.domain.ApiKeysRepository
+import com.shieldstream.tv.domain.ApiService
+import com.shieldstream.tv.domain.SourceProvider
+import com.shieldstream.tv.domain.StremioAddons
 import com.shieldstream.tv.domain.EpisodeTrackingRepository
 import com.shieldstream.tv.domain.PrioritizeSourcesUseCase
 import com.shieldstream.tv.domain.RealDebridRepository
@@ -40,6 +44,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.delay
 import javax.inject.Inject
 
 @HiltViewModel
@@ -59,6 +68,7 @@ class DetailsViewModel @Inject constructor(
     private val downloads: com.shieldstream.tv.domain.DownloadsRepository,
     private val planner: DownloadPlanner,
     private val debridCache: com.shieldstream.tv.domain.DebridCacheRepository,
+    private val apiKeys: ApiKeysRepository,
 ) : ViewModel() {
 
     /** Descargas (para enseñar el estado en la ficha y reproducir lo descargado). */
@@ -83,8 +93,35 @@ class DetailsViewModel @Inject constructor(
     private var requestedAtNs = 0L
     private var detailsLoaded = false
 
+    // Only stable addon IDs (not credentials) are held in this snapshot. Any actual
+    // change in enabled sources invalidates the previously fetched lists.
+    private data class SourceConfiguration(
+        val addonIds: List<String>,
+        val disabledAddonIds: Set<String>,
+        val providers: Set<SourceProvider>,
+        val openCatalog: Boolean,
+    )
+
     init {
         load()
+        viewModelScope.launch {
+            val installed = apiKeys.keys.map { keys ->
+                StremioAddons.parse(keys[ApiService.AIOSTREAMS].orEmpty()).map { it.id }
+            }
+            combine(installed, settings.disabledAddonIds, settings.sourceProviders, settings.openMoviesEnabled) {
+                    ids, disabled, providers, open -> SourceConfiguration(ids, disabled, providers, open)
+                }
+                .distinctUntilChanged()
+                .drop(1)
+                .collectLatest {
+                    // A phone save writes several settings consecutively; coalesce them.
+                    delay(250)
+                    val current = content() ?: return@collectLatest
+                    if (current.isSeries && current.selectedEpisode == null) return@collectLatest
+                    if (current.sources == SourcesState.Idle) return@collectLatest
+                    loadSources(current.selectedEpisode)
+                }
+        }
         viewModelScope.launch {
             watchProgress.progress.collect { map -> updateContent { c -> withProgress(c, map) } }
         }

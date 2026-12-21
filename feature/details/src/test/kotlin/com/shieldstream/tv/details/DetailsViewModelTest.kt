@@ -1,6 +1,8 @@
 package com.shieldstream.tv.details
 
 import com.shieldstream.tv.domain.CatalogRepository
+import com.shieldstream.tv.domain.ApiKeysRepository
+import com.shieldstream.tv.domain.ApiService
 import com.shieldstream.tv.domain.EpisodeTarget
 import com.shieldstream.tv.domain.EpisodeTrackingRepository
 import com.shieldstream.tv.domain.MyListRepository
@@ -410,12 +412,42 @@ class DetailsViewModelTest {
         )
     }
 
+    @Test
+    fun `phone addon install replaces an already populated sources list without starting playback`() = runTest {
+        val item = CatalogItem(
+            id = "42", imdbId = "tt1234567", type = MediaType.MOVIE,
+            title = "Own movie", overview = "", posterUrl = null, backdropUrl = null,
+            year = 2020, rating = null,
+        )
+        val oldManifest = "https://first.example.test/manifest.json"
+        val newManifest = "https://second.example.test/manifest.json"
+        val keys = MutableStateFlow<Map<ApiService, String?>>(mapOf(ApiService.AIOSTREAMS to oldManifest))
+        val one = source(Episode(1,1,"","",null,null)).copy(id = "old", infoHash = "old")
+        val two = one.copy(id = "new", infoHash = "new")
+        val catalog = mockk<CatalogRepository>()
+        coEvery { catalog.getDetails(item) } returns CatalogDetails(item = item)
+        every { catalog.getStreams(item, null) } answers {
+            flowOf(StreamResults(sources = if (keys.value[ApiService.AIOSTREAMS] == newManifest) listOf(two) else listOf(one)))
+        }
+        val holder = SelectedContentHolder().apply { selectItem(item) }
+        val vm = viewModel(catalog, holder, addonKeys = keys)
+        testScheduler.advanceUntilIdle()
+        fun visibleIds() = ((vm.uiState.value as DetailsUiState.Content).sources as SourcesState.Ready).sources.map { it.id }
+        assertEquals(listOf("old"), visibleIds())
+        keys.value = mapOf(ApiService.AIOSTREAMS to newManifest)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("new"), visibleIds())
+        verify(exactly = 2) { catalog.getStreams(item, null) }
+        assertNull(holder.playback.value)
+    }
+
     private fun viewModel(
         catalog: CatalogRepository,
         holder: SelectedContentHolder,
         watchProgress: WatchProgressRepository? = null,
         exclusions: SourceExclusions = SourceExclusions(),
         trakt: TraktRepository = mockk(relaxed = true),
+        addonKeys: MutableStateFlow<Map<ApiService, String?>> = MutableStateFlow(emptyMap()),
     ): DetailsViewModel =
         DetailsViewModel(
             catalogRepository = catalog,
@@ -434,6 +466,9 @@ class DetailsViewModelTest {
                 every { progress } returns MutableStateFlow(emptyMap())
             },
             settings = mockk<SettingsRepository>(relaxed = true) {
+                every { disabledAddonIds } returns flowOf(emptySet())
+                every { sourceProviders } returns flowOf(emptySet())
+                every { openMoviesEnabled } returns flowOf(true)
                 every { spanishFirst } returns flowOf(false)
                 every { spanishOnlySources } returns flowOf(false)
                 every { sourceExclusions } returns flowOf(exclusions)
@@ -461,6 +496,7 @@ class DetailsViewModelTest {
                 every { messages } returns kotlinx.coroutines.flow.MutableSharedFlow()
             },
             debridCache = mockk(relaxed = true),
+            apiKeys = mockk<ApiKeysRepository> { every { keys } returns addonKeys },
         )
 
     private fun source(episode: Episode) = StreamSource(
