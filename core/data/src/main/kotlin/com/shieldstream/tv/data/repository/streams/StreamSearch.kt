@@ -51,7 +51,7 @@ internal class StreamSearch(
         val configured = StremioAddons.parse(store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)).orEmpty())
         val disabled = settings.disabledAddonIds.first()
         val valid = configured.filter { it.isValid && it.id !in disabled }
-        val imdbId = item.imdbId ?: resolveImdb(item)
+        val imdbId = item.imdbId?.takeIf { validImdbId(it) } ?: resolveImdb(item)?.takeIf { validImdbId(it) }
         val openSources = if (item.type == MediaType.MOVIE && settings.openMoviesEnabled.first()) OpenMovieSources.forImdb(imdbId) else emptyList()
         val openProviders = if (item.type == MediaType.MOVIE && OpenCatalogProviderSearch.supports(imdbId)) settings.sourceProviders.first().intersect(OpenCatalogProviders.supported) else emptySet()
         if (valid.isEmpty() && openProviders.isEmpty()) {
@@ -63,15 +63,16 @@ internal class StreamSearch(
             send(StreamResults(openSources, if (openSources.isEmpty()) mapOf("Addons" to note) else emptyMap(), emptySet()))
             return@channelFlow
         }
-        if (imdbId == null) {
-            send(StreamResults(openSources, mapOf("Addons" to "Este título no tiene identificador IMDb."), emptySet()))
-            return@channelFlow
-        }
-        val (type, streamId) = if (item.type == MediaType.TV) {
+        val type = if (item.type == MediaType.TV) "series" else "movie"
+        val suffix = if (item.type == MediaType.TV) {
             val ep = episode ?: error(texts.get(StringsR.string.data_pick_an_episode))
-            "series" to "$imdbId:${ep.season}:${ep.number}"
-        } else {
-            "movie" to imdbId
+            ":${ep.season}:${ep.number}"
+        } else ""
+        val streamId = imdbId?.let { it + suffix }
+        val tmdbStreamId = item.id.toIntOrNull()?.takeIf { it > 0 }?.let { "tmdb:$it$suffix" }
+        if (streamId == null && tmdbStreamId == null) {
+            send(StreamResults(openSources, mapOf("Addons" to "Este título no tiene identificador compatible."), emptySet()))
+            return@channelFlow
         }
         val sections = valid.mapIndexed { index, addon ->
             val sameHost = valid.count { it.host == addon.host }
@@ -81,11 +82,11 @@ internal class StreamSearch(
                 else -> addon.host
             }
             Request(addon.id, section) {
-                addons.streams(checkNotNull(addon.baseUrl), item, type, streamId, label = section, authorized = true)
+                addons.configuredStreams(checkNotNull(addon.baseUrl), item, type, streamId, tmdbStreamId, section)
             }
         } + openProviders.map { provider ->
             Request("open:${provider.name}", OpenCatalogProviders.label(provider)) {
-                openFinders.search(provider, item, imdbId)
+                openFinders.search(provider, item, checkNotNull(imdbId))
             }
         }
         val results = linkedMapOf<String, Result<List<StreamSource>>>()
@@ -102,6 +103,7 @@ internal class StreamSearch(
                 when {
                     result.isFailure -> section to when {
                         result.exceptionOrNull() is TimeoutCancellationException -> "Tiempo de espera agotado."
+                        result.exceptionOrNull() is NoCompatibleCatalogId -> "El addon no declara un identificador compatible para este título."
                         result.exceptionOrNull() is NoCompatibleOpenSources -> "Recibidas ${(result.exceptionOrNull() as NoCompatibleOpenSources).returned}; ninguna coincide con la obra abierta."
                         result.exceptionOrNull()?.message?.contains("HTTP 404") == true -> "No ofrece fuentes para este título (404)."
                         result.exceptionOrNull()?.message?.contains("HTTP 401") == true ||
@@ -142,16 +144,21 @@ internal class StreamSearch(
 
     private suspend fun resolveImdb(item: CatalogItem): String? {
         val numericId = item.id.toIntOrNull() ?: return null
-        return runCatching {
+        return try {
             if (item.type == MediaType.TV) {
                 tmdb.tvExternalIds(numericId, key()).imdb_id
             } else {
                 tmdb.movieExternalIds(numericId, key()).imdb_id
             }
-        }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private companion object {
         const val PROVIDER_TIMEOUT_MS = 25_000L
+        fun validImdbId(id: String): Boolean = id.matches(Regex("tt[0-9]{5,12}"))
     }
 }

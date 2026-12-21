@@ -207,6 +207,51 @@ class CatalogRepositoryStreamsTest {
         assertTrue(com.shieldstream.tv.data.repository.streams.openTrackerHints(a.magnet, other).isEmpty())
     }
 
+    @Test
+    fun `TMDB-only installed addon plays a movie without an IMDb id`() = runTest {
+        every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns "https://example.org/manifest.json"
+        coEvery { torrentio.raw("https://example.org/manifest.json") } returns
+            """{"resources":["stream"],"types":["movie"],"idPrefixes":["tmdb:"]}""".toResponseBody()
+        coEvery { torrentio.raw("https://example.org/stream/movie/tmdb:123.json") } returns
+            streamBody(listOf(TorrentioStreamDto(title="Own film",infoHash="a".repeat(40),fileIdx=0)))
+        val result = repository.getStreams(item.copy(id="123",imdbId=null)).toList().last()
+        assertTrue(result.sources.single().let(AuthorizedTorrentSources::isRamSource))
+        coVerify(exactly=0) { torrentio.streamsAt(any()) }
+    }
+
+    @Test
+    fun `TMDB series fallback keeps exact episode when IMDb returns no sources`() = runTest {
+        every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns "https://example.org/manifest.json"
+        coEvery { torrentio.raw("https://example.org/stream/series/tt1234567:2:4.json") } returns streamBody(emptyList())
+        coEvery { torrentio.raw("https://example.org/manifest.json") } returns
+            """{"resources":[{"name":"stream","types":["series"],"idPrefixes":["tmdb:"]}]}""".toResponseBody()
+        coEvery { torrentio.raw("https://example.org/stream/series/tmdb:123:2:4.json") } returns
+            streamBody(listOf(TorrentioStreamDto(title="Own episode",infoHash="b".repeat(40),fileIdx=4)))
+        val result = repository.getStreams(item.copy(id="123",type=MediaType.TV), Episode(2,4,"Episode","",null,null)).toList().last()
+        assertEquals(4,result.sources.single().fileIdx)
+        assertTrue(AuthorizedTorrentSources.isRamSource(result.sources.single()))
+    }
+
+    @Test
+    fun `TMDB lookup is not attempted for an addon without matching stream declaration`() = runTest {
+        every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns "https://example.org/manifest.json"
+        coEvery { torrentio.raw("https://example.org/manifest.json") } returns
+            """{"resources":[{"name":"stream","types":["series"],"idPrefixes":["tmdb:"]}]}""".toResponseBody()
+        val result = repository.getStreams(item.copy(id="123",imdbId=null)).toList().last()
+        assertTrue(result.sources.isEmpty())
+        coVerify(exactly=0) { torrentio.raw("https://example.org/stream/movie/tmdb:123.json") }
+        coVerify(exactly=0) { torrentio.streamsAt(any()) }
+    }
+
+    @Test
+    fun `feature length author authorized film appears in normal catalog without indexers`() = runTest {
+        val result = repository.getStreams(item.copy(imdbId="tt1172203",title="Sita Sings the Blues")).toList().last()
+        assertEquals(3,result.sources.size)
+        assertTrue(result.sources.all { it.authorizedAddon && it.directUrl?.contains("archive.org/download/Sita_Sings_the_Blues/") == true })
+        coVerify(exactly=0) { torrentio.streamsAt(any()) }
+        coVerify(exactly=0) { torrentio.postJson(any(),any()) }
+    }
+
     private fun streamBody(streams: List<TorrentioStreamDto>) =
         Json.encodeToString(TorrentioStreamResponse(streams)).toResponseBody()
 
