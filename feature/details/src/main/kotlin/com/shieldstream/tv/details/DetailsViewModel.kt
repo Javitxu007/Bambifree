@@ -511,7 +511,10 @@ class DetailsViewModel @Inject constructor(
 
     fun ensureSources() {
         val c = content() ?: return
-        if (c.sources is SourcesState.Ready || c.sources == SourcesState.Loading) return
+        if (c.sources == SourcesState.Loading) return
+        val ready = c.sources as? SourcesState.Ready
+        // Retry empty results when reopening the panel (e.g. after installing an addon by QR).
+        if (ready != null && (ready.sources.isNotEmpty() || ready.pending.isNotEmpty())) return
         if (c.isSeries && c.selectedEpisode == null) return
         loadSources(c.selectedEpisode)
     }

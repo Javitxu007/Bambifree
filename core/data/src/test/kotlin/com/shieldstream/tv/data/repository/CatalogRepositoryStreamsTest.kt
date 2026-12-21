@@ -301,6 +301,28 @@ class CatalogRepositoryStreamsTest {
         assertTrue(repository.getStreams(item.copy(id="123")).toList().last().sources.isEmpty())
     }
 
+    @Test
+    fun `active open catalog finders explain scope on other titles without making indexer requests`() = runTest {
+        every { settings.sourceProviders } returns MutableStateFlow(setOf(SourceProvider.TORRENTIO, SourceProvider.PEERFLIX, SourceProvider.THEPIRATEBAY))
+        val result = repository.getStreams(item.copy(type=MediaType.TV), Episode(1,2,"Episode","",null,null)).toList().last()
+        assertTrue(result.sources.isEmpty())
+        assertTrue(listOf("Torrentio","Peerflix","The Pirate Bay").all { result.unavailable[it]?.contains("obras abiertas") == true })
+        coVerify(exactly=0) { torrentio.streamsAt(any()) }
+        coVerify(exactly=0) { torrentio.raw(any()) }
+    }
+
+    @Test
+    fun `configured addon inherits manifest stream types and prefixes when declared globally`() = runTest {
+        every { store.getSecret(TokenStore.keyNameFor(ApiService.AIOSTREAMS)) } returns "https://example.org/manifest.json"
+        coEvery { torrentio.raw("https://example.org/stream/series/tt1234567:1:2.json") } returns """{"streams":[]}""".toResponseBody()
+        coEvery { torrentio.raw("https://example.org/manifest.json") } returns
+            """{"types":["series"],"idPrefixes":["tmdb:"],"resources":[{"name":"stream"}]}""".toResponseBody()
+        coEvery { torrentio.raw("https://example.org/stream/series/tmdb:123:1:2.json") } returns streamBody(
+            listOf(TorrentioStreamDto(title="Own episode",url="https://example.org/own.mp4")))
+        val result = repository.getStreams(item.copy(id="123",type=MediaType.TV), Episode(1,2,"Episode","",null,null)).toList().last()
+        assertEquals("https://example.org/own.mp4",result.sources.single().directUrl)
+    }
+
     private fun streamBody(streams: List<TorrentioStreamDto>) =
         Json.encodeToString(TorrentioStreamResponse(streams)).toResponseBody()
 

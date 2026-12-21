@@ -56,14 +56,18 @@ internal class StreamSearch(
         val imdbId = item.imdbId?.takeIf { validImdbId(it) } ?: resolveImdb(item)?.takeIf { validImdbId(it) }
         val openSources = if (item.type == MediaType.MOVIE && settings.openMoviesEnabled.first()) OpenMovieSources.forImdb(imdbId) else emptyList()
         val baseSources = authorizedLibrary?.catalogSources(item, episode, imdbId).orEmpty() + openSources
-        val openProviders = if (item.type == MediaType.MOVIE && OpenCatalogProviderSearch.supports(imdbId)) settings.sourceProviders.first().intersect(OpenCatalogProviders.supported) else emptySet()
+        val enabledOpenProviders = settings.sourceProviders.first().intersect(OpenCatalogProviders.supported)
+        val openProviders = if (item.type == MediaType.MOVIE && OpenCatalogProviderSearch.supports(imdbId)) enabledOpenProviders else emptySet()
+        val openScopeNotes = (enabledOpenProviders - openProviders).associate {
+            OpenCatalogProviders.label(it) to "Buscador de obras abiertas: este título no está incluido."
+        }
         if (valid.isEmpty() && openProviders.isEmpty()) {
             val note = when {
                 configured.isEmpty() -> "No hay addons instalados. Abre Ajustes → Addons o Configurar desde el móvil."
                 configured.none { it.isValid } -> "Los manifests guardados no son válidos. Revísalos en Ajustes."
                 else -> "Los addons instalados están desactivados."
             }
-            send(StreamResults(baseSources, if (baseSources.isEmpty()) mapOf("Addons" to note) else emptyMap(), emptySet()))
+            send(StreamResults(baseSources, if (baseSources.isEmpty()) mapOf("Addons" to note) + openScopeNotes else emptyMap(), emptySet()))
             return@channelFlow
         }
         val type = if (item.type == MediaType.TV) "series" else "movie"
@@ -99,7 +103,7 @@ internal class StreamSearch(
                 results[id]?.getOrNull().orEmpty().map { source ->
                     source.copy(id = "${id}:${source.id}", provider = section)
                 }
-            }.distinctBy { Triple(it.provider, it.infoHash.lowercase(), it.fileIdx) }
+            }.distinctBy { Triple(it.provider, it.directUrl ?: it.infoHash.lowercase().ifBlank { it.id }, it.fileIdx) }
             val pending = sections.filter { it.id !in results }.map { it.label }.toSet()
             val unavailable = sections.mapNotNull { (id, section) ->
                 val result = results[id] ?: return@mapNotNull null
@@ -117,7 +121,7 @@ internal class StreamSearch(
                     else -> null
                 }
             }.toMap()
-            return StreamResults(baseSources + mergeOpenSwarmHints(sources), unavailable, pending)
+            return StreamResults(baseSources + mergeOpenSwarmHints(sources), unavailable + openScopeNotes, pending)
         }
         send(snapshot())
         coroutineScope {

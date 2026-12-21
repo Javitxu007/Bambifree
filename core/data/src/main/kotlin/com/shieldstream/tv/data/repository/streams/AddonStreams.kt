@@ -108,7 +108,10 @@ internal class AddonStreams(
                 is JsonPrimitive -> resource.contentOrNull == "stream" &&
                     matches(strings(manifest["types"]), strings(manifest["idPrefixes"]))
                 is JsonObject -> (resource["name"] as? JsonPrimitive)?.contentOrNull == "stream" &&
-                    matches(strings(resource["types"]), strings(resource["idPrefixes"]))
+                    matches(
+                        if (resource.containsKey("types")) strings(resource["types"]) else strings(manifest["types"]),
+                        if (resource.containsKey("idPrefixes")) strings(resource["idPrefixes"]) else strings(manifest["idPrefixes"]),
+                    )
                 else -> false
             }
         }

@@ -348,13 +348,17 @@ private fun ProviderHeader(name: String, count: Int, cached: Int, expanded: Bool
             .tvClickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        Text(name, color = color, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
         val secondary = if (focused) Color.Black.copy(alpha = 0.7f) else Grey
-        Text(
-            note ?: localizedStringResource(StringsR.string.details_source_count, count),
-            color = secondary,
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        if (note != null) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(name, color = color, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                Text(note, color = secondary, style = MaterialTheme.typography.bodyMedium)
+            }
+        } else {
+            Text(name, color = color, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
+            Text(localizedStringResource(StringsR.string.details_source_count, count), color = secondary,
+                style = MaterialTheme.typography.bodyMedium)
+        }
         if (note == null && cached > 0) {
             // Same bolt icon and colour as the cached source rows, instead of a yellow emoji.
             Text("  ·  ", color = secondary, style = MaterialTheme.typography.bodyMedium)
