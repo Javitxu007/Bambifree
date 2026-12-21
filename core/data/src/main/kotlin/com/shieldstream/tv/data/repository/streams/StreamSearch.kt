@@ -54,20 +54,23 @@ internal class StreamSearch(
         val disabled = settings.disabledAddonIds.first()
         val valid = configured.filter { it.isValid && it.id !in disabled }
         val imdbId = item.imdbId?.takeIf { validImdbId(it) } ?: resolveImdb(item)?.takeIf { validImdbId(it) }
-        val openSources = if (item.type == MediaType.MOVIE && settings.openMoviesEnabled.first()) OpenMovieSources.forImdb(imdbId) else emptyList()
+        val openSources = if (settings.openMoviesEnabled.first()) {
+            if (item.type == MediaType.MOVIE) OpenMovieSources.forImdb(imdbId)
+            else OpenEpisodeSources.forEpisode(imdbId, episode)
+        } else emptyList()
         val baseSources = authorizedLibrary?.catalogSources(item, episode, imdbId).orEmpty() + openSources
         val enabledOpenProviders = settings.sourceProviders.first().intersect(OpenCatalogProviders.supported)
-        val openProviders = if (item.type == MediaType.MOVIE && OpenCatalogProviderSearch.supports(imdbId)) enabledOpenProviders else emptySet()
+        val openProviders = if (OpenCatalogProviderSearch.supports(imdbId, item.type, episode)) enabledOpenProviders else emptySet()
         val openScopeNotes = (enabledOpenProviders - openProviders).associate {
             OpenCatalogProviders.label(it) to "Buscador de obras abiertas: este título no está incluido."
         }
         if (valid.isEmpty() && openProviders.isEmpty()) {
             val note = when {
-                configured.isEmpty() -> "No hay addons instalados. Abre Ajustes → Addons o Configurar desde el móvil."
+                configured.isEmpty() -> "No hay addons externos instalados. Los buscadores integrados solo ofrecen obras abiertas verificadas. Puedes añadir un addon autorizado desde Ajustes o el móvil."
                 configured.none { it.isValid } -> "Los manifests guardados no son válidos. Revísalos en Ajustes."
                 else -> "Los addons instalados están desactivados."
             }
-            send(StreamResults(baseSources, if (baseSources.isEmpty()) mapOf("Addons" to note) + openScopeNotes else emptyMap(), emptySet()))
+            send(StreamResults(baseSources, (if (baseSources.isEmpty()) mapOf("Addons" to note) else emptyMap()) + openScopeNotes, emptySet()))
             return@channelFlow
         }
         val type = if (item.type == MediaType.TV) "series" else "movie"
@@ -93,7 +96,7 @@ internal class StreamSearch(
             }
         } + openProviders.map { provider ->
             Request("open:${provider.name}", OpenCatalogProviders.label(provider)) {
-                openFinders.search(provider, item, checkNotNull(imdbId))
+                openFinders.search(provider, item, checkNotNull(imdbId), episode)
             }
         }
         val results = linkedMapOf<String, Result<List<StreamSource>>>()

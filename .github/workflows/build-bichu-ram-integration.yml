@@ -1,4 +1,4 @@
-name: Bambi by Bichu RAM RC20
+name: Bambi by Bichu RAM RC21
 on:
   push:
     branches: [experiment/ram-engine-validation]
@@ -242,6 +242,33 @@ jobs:
           curl --fail --location --retry 2 --max-time 30 'https://raw.githubusercontent.com/Javitxu007/Bambifree/ebb5925f61f3637b1f5263553966924c93009e02/examples/authorized-addon/manifest.json' -o "$RUNNER_TEMP/external-manifest.json"
           curl --fail --location --retry 2 --max-time 30 'https://raw.githubusercontent.com/Javitxu007/Bambifree/ebb5925f61f3637b1f5263553966924c93009e02/examples/authorized-addon/stream/movie/tt2285752.json' -o "$RUNNER_TEMP/external-stream.json"
           python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); s=json.load(open(sys.argv[2])); assert m["resources"][0]["name"]=="stream"; assert s["streams"][0]["url"].startswith("https://download.blender.org/")' "$RUNNER_TEMP/external-manifest.json" "$RUNNER_TEMP/external-stream.json"
+      - name: Verify the six real licensed episode URLs before assembling
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures, pathlib, re, subprocess, tempfile
+          source = pathlib.Path("core/data/src/main/kotlin/com/shieldstream/tv/data/repository/streams/OpenEpisodeSources.kt").read_text()
+          links = re.findall(r'"(https://archive.org/download/[^"]+\.mp4)"', source)
+          assert len(links) == len(set(links)) == 6
+          def probe(url):
+              with tempfile.TemporaryDirectory() as folder:
+                  sample = pathlib.Path(folder) / "sample"
+                  code = subprocess.check_output([
+                      "curl", "--silent", "--show-error", "--fail", "--location",
+                      "--retry", "2", "--retry-delay", "2", "--max-time", "35",
+                      "--max-filesize", "65536", "--range", "0-65535",
+                      "--output", str(sample), "--write-out", "%{http_code}", url
+                  ], text=True)
+                  data = sample.read_bytes()
+                  assert code == "206" and len(data) == 65536 and b"ftyp" in data[:64], (url, code, len(data))
+                  print("PASS verified HTTP range and MP4 header:", url, flush=True)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              list(pool.map(probe, links))
+          PY
+      - name: Validate source retrieval and mobile configuration before APK
+        run: |
+          echo 1 > .public_build
+          bash ./gradlew --no-daemon :core:data:testDebugUnitTest --tests "*CatalogRepositoryStreamsTest" --tests "*ApiKeysRepositoryImplTest"
+          bash ./gradlew --no-daemon :feature:settings:testDebugUnitTest --tests "*AuthorizedLibraryTest" --tests "*PhoneConfigControllerTest" --tests "*PhoneConfigServerTest"
       - name: Build ARMv7 engine and integrated APK
         run: |
           dest="$PWD/app/src/main/jniLibs/armeabi-v7a"
@@ -250,8 +277,6 @@ jobs:
           file "$dest/libbambi_ram_lab.so"
           echo 1 > .public_build
           bash ./gradlew --no-daemon :core:model:test :core:domain:test :app:assembleDebug
-          bash ./gradlew --no-daemon :feature:settings:testDebugUnitTest --tests "*AuthorizedLibraryTest" --tests "*PhoneConfigControllerTest" --tests "*PhoneConfigServerTest"
-          bash ./gradlew --no-daemon :core:data:testDebugUnitTest --tests "*CatalogRepositoryStreamsTest" --tests "*ApiKeysRepositoryImplTest"
           apk=app/build/outputs/apk/debug/app-debug.apk
           unzip -Z1 "$apk" | grep -Fx lib/armeabi-v7a/libbambi_ram_lab.so
           unzip -Z1 "$apk" | grep -Fx assets/sintel.torrent
@@ -263,7 +288,7 @@ jobs:
           if unzip -Z1 "$apk" | grep -q 'libstream_server.so'; then echo 'Legacy engine unexpectedly packaged'; exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
-          name: Bambi-by-Bichu-RAM-RC20
+          name: Bambi-by-Bichu-RAM-RC21
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -271,7 +296,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: Bambi-RC20-test-reports
+          name: Bambi-RC21-test-reports
           path: |
             feature/settings/build/test-results/testDebugUnitTest/
             core/data/build/test-results/testDebugUnitTest/

@@ -338,6 +338,54 @@ class CatalogRepositoryStreamsTest {
         coVerify(exactly=1) { torrentio.raw("https://example.org/stream/series/tmdb:123:1:3.json") }
     }
 
+    @Test
+    fun `open series supplies six distinct full episodes without addons or manual configuration`() = runTest {
+        every { settings.sourceProviders } returns MutableStateFlow(emptySet())
+        val show = item.copy(imdbId = "tt1748166", title = "Pioneer One", type = MediaType.TV)
+        val urls = (1..6).map { number ->
+            val result = repository.getStreams(show, Episode(1,number,"Episode","",null,null)).toList().last()
+            val source = result.sources.single { it.directUrl != null }
+            assertEquals(1, source.season)
+            assertEquals(number, source.episode)
+            assertTrue(source.authorizedAddon)
+            assertTrue(source.directUrl!!.contains("S01E0$number"))
+            assertFalse(source.directUrl!!.contains("Sample", ignoreCase = true))
+            if (number == 1) assertTrue(result.sources.any { AuthorizedTorrentSources.isRamSource(it) })
+            source.directUrl
+        }
+        assertEquals(6, urls.toSet().size)
+        assertTrue(repository.getStreams(show,Episode(2,1,"Episode","",null,null)).toList().last().sources.isEmpty())
+        assertTrue(repository.getStreams(show,Episode(1,7,"Episode","",null,null)).toList().last().sources.isEmpty())
+        assertTrue(repository.getStreams(show.copy(type=MediaType.MOVIE)).toList().last().sources.isEmpty())
+        every { settings.openMoviesEnabled } returns MutableStateFlow(false)
+        assertTrue(repository.getStreams(show,Episode(1,1,"Episode","",null,null)).toList().last().sources.isEmpty())
+        coVerify(exactly=0) { torrentio.raw(any()) }
+        coVerify(exactly=0) { torrentio.streamsAt(any()) }
+    }
+
+    @Test
+    fun `integrated provider requests the exact documented series pilot and rejects unknown hashes`() = runTest {
+        every { settings.sourceProviders } returns MutableStateFlow(setOf(SourceProvider.TORRENTIO))
+        val show = item.copy(imdbId = "tt1748166", title = "Pioneer One", type = MediaType.TV)
+        val expected = com.shieldstream.tv.data.repository.streams.OpenEpisodeSources.PILOT_HASH
+        val endpoint = "https://torrentio.strem.fun/stream/series/tt1748166:1:1.json"
+        coEvery { torrentio.streamsAt(endpoint) } returns TorrentioStreamResponse(listOf(
+            TorrentioStreamDto(title="Pioneer One S01E01 720p",infoHash=expected,fileIdx=3),
+            TorrentioStreamDto(title="Pioneer One S01E01 720p",infoHash="b".repeat(40),fileIdx=1),
+        ))
+        val result = repository.getStreams(show,Episode(1,1,"Episode","",null,null)).toList().last()
+        val source = result.sources.single { it.provider == "Torrentio" }
+        assertEquals(expected, source.infoHash)
+        assertTrue(source.fileIdx == null)
+        assertEquals(1, source.season)
+        assertEquals(1, source.episode)
+        assertTrue(AuthorizedTorrentSources.isRamSource(source))
+        val second = repository.getStreams(show,Episode(1,2,"Episode","",null,null)).toList().last()
+        assertTrue(second.sources.none { it.provider == "Torrentio" })
+        coVerify(exactly=1) { torrentio.streamsAt(endpoint) }
+        coVerify(exactly=0) { torrentio.streamsAt("https://torrentio.strem.fun/stream/series/tt1748166:1:2.json") }
+    }
+
     private fun streamBody(streams: List<TorrentioStreamDto>) =
         Json.encodeToString(TorrentioStreamResponse(streams)).toResponseBody()
 

@@ -220,11 +220,11 @@ private fun SettingsList(
             }
             item { SectionTitle(localizedStringResource(StringsR.string.settings_source_finders)) }
             item {
-                CompatibleProviderCard("Blender · Creative Commons", "Películas abiertas del catálogo · HTTPS y P2P", openMovies, onToggleOpenMovies)
+                CompatibleProviderCard("Obras abiertas · Creative Commons", "Películas y series abiertas del catálogo · HTTPS y P2P", openMovies, onToggleOpenMovies)
             }
             items(OpenCatalogProviders.groups, key = { it.first().name }) { group ->
                 val note = if (SourceProvider.PEERFLIX in group)
-                    "Películas abiertas · sin Real-Debrid; disponibilidad no garantizada"
+                    "Obras abiertas · sin Real-Debrid; disponibilidad no garantizada"
                 else if (SourceProvider.THEPIRATEBAY in group)
                     "Knaben y Nyaa · solo ediciones de obras abiertas"
                 else "Solo ediciones de obras abiertas"

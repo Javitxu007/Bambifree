@@ -181,7 +181,7 @@ function renderAddonsCard(){
   top.append(heading,element('div','key-status',config.addons.length+' / '+t.addons));card.append(top);
   if(addonInstallMessage)card.append(element('p',addonInstallError?'field-error error':'success',addonInstallMessage));
   card.append(element("p","muted","Añade únicamente manifests de servicios que ofrezcan contenido propio o autorizado. No requiere servicios de pago."));
-  const openRow=element('label','check'),openCheck=document.createElement('input');openCheck.type='checkbox';openCheck.checked=config.openMoviesEnabled!==false;openCheck.onchange=()=>config.openMoviesEnabled=openCheck.checked;openRow.append(openCheck,element('span','','Blender · Creative Commons'));card.append(openRow);
+  const openRow=element('label','check'),openCheck=document.createElement('input');openCheck.type='checkbox';openCheck.checked=config.openMoviesEnabled!==false;openCheck.onchange=()=>config.openMoviesEnabled=openCheck.checked;openRow.append(openCheck,element('span','','Obras abiertas · Creative Commons'));card.append(openRow);
   if(!config.addons.length&&!addonChanges.length)card.append(element('p','muted',t.noAddons));
   for(const addon of config.addons){
     const index=addonChanges.findIndex(change=>change.id===addon.id),change=index>=0?addonChanges[index]:null;
